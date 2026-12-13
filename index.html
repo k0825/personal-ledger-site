@@ -12,8 +12,8 @@
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="preload" href="./biz-udp-gothic-regular.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="./biz-udp-gothic-bold.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="./app.css">
-  <script src="./app.js" type="module"></script>
+  <link rel="stylesheet" href="./app.css?v=2">
+  <script src="./app.js?v=2" type="module"></script>
 </head>
 <body>
   <a class="skip-link" href="#main">本文へ</a>
@@ -26,15 +26,20 @@
     <section id="gate" class="gate" aria-labelledby="gate-title">
       <div class="gate-form">
         <h1 id="gate-title">ロック解除</h1>
-        <form id="unlock-form">
+        <form id="unlock-form" method="post">
           <label for="passphrase">閲覧キー</label>
-          <input id="passphrase" name="password" type="password" autocomplete="current-password" autocapitalize="none" spellcheck="false" required placeholder="閲覧キーを入力">
+          <input id="passphrase" name="password" type="password" autocomplete="current-password" autocapitalize="none" spellcheck="false" required>
+          <label class="remember" hidden>
+            <input id="remember" type="checkbox" autocomplete="off">
+            このブラウザで次回から自動で開く
+          </label>
           <button id="unlock" class="primary-button" type="submit">開く</button>
-          <p id="gate-status" class="form-status" role="status" aria-live="polite"></p>
         </form>
+        <p id="gate-status" class="form-status" role="status"></p>
         <noscript>表示するにはJavaScriptを有効にしてください。</noscript>
       </div>
     </section>
+    <p id="save-status" class="form-status" role="status"></p>
     <div id="app" hidden></div>
   </main>
 </body>

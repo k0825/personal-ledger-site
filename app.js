@@ -1,8 +1,9 @@
+import { decryptEnvelope, importPassphrase, savedKey, sealPassphrase, unsealPassphrase } from './unlock.js';
+
 const $ = (selector) => document.querySelector(selector);
 const yen = (n) => new Intl.NumberFormat('ja-JP', { style: 'currency', currency: 'JPY', maximumFractionDigits: 0 }).format(n);
 const sourceLabels = { checked: '確認済み', partial: '一部確認', unavailable: '未取得' };
 const state = { data: null, tab: 'news', day: null, category: 'すべて', search: '', watchKind: 'すべて', watchFinished: false, newsLimit: 8, expandedNews: new Set(), expandedWatch: new Set() };
-let busy = false;
 
 function displayText(value) {
   return String(value).replaceAll('辿', 'たど').replaceAll('同梱', 'まとめて配送');
@@ -316,47 +317,157 @@ function render() {
   if (state.tab === 'chiikawa' && state.data.chiikawa) renderWatchItems();
 }
 
-const fromBase64 = (value) => Uint8Array.from(atob(value), (c) => c.charCodeAt(0));
+const form = $('#unlock-form');
+const input = $('#passphrase');
+const remember = $('#remember');
+const rememberOption = remember.closest('label');
+const submit = $('#unlock');
+const status = $('#gate-status');
+const lockButton = $('#lock');
+const locks = typeof BroadcastChannel === 'function' ? new BroadcastChannel('personal-ledger-site:lock') : null;
+// A lock in another tab also cancels an unlock that is waiting on the network.
+let generation = 0;
+let hasSavedKey = false;
 
-export async function decryptEnvelope(envelope, passphrase) {
-  if (envelope.schema !== 1 || envelope.cipher !== 'AES-256-GCM' || envelope.kdf !== 'PBKDF2-SHA256' || envelope.iterations !== 600000) throw new Error('invalid envelope');
-  const material = await crypto.subtle.importKey('raw', new TextEncoder().encode(passphrase.trim()), 'PBKDF2', false, ['deriveKey']);
-  const key = await crypto.subtle.deriveKey({ name: 'PBKDF2', hash: 'SHA-256', salt: fromBase64(envelope.salt), iterations: envelope.iterations }, material, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
-  const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: fromBase64(envelope.iv), additionalData: new TextEncoder().encode('personal-ledger:site:v1'), tagLength: 128 }, key, fromBase64(envelope.data));
-  const data = JSON.parse(new TextDecoder().decode(plain));
-  if (data.schema !== 1 || !Array.isArray(data.briefings) || !data.briefings.length) throw new Error('invalid data');
-  return data;
+function showGate() {
+  generation++;
+  state.data = null; state.day = null; state.search = ''; state.category = 'すべて'; state.newsLimit = 8; state.expandedNews.clear(); state.expandedWatch.clear();
+  state.watchKind = 'すべて'; state.watchFinished = false;
+  $('#app').replaceChildren(); $('#app').hidden = true; lockButton.hidden = true; $('#gate').hidden = false;
+  $('#save-status').textContent = ''; status.textContent = '';
+  input.value = ''; remember.checked = false;
+  form.hidden = false; submit.disabled = false;
+  window.scrollTo({ top: 0, behavior: 'instant' });
 }
 
-$('#unlock-form').addEventListener('submit', async (event) => {
-  event.preventDefault();
-  if (busy) return;
-  if (!globalThis.crypto?.subtle) { $('#gate-status').textContent = 'HTTPSのURLで開いてください。このブラウザでは表示できません。'; return; }
-  busy = true;
-  $('#unlock').disabled = true;
-  $('#gate-status').textContent = '確認中';
+async function forgetKey() {
   try {
-    const response = await fetch('./data.enc.json', { cache: 'no-store', credentials: 'omit' });
-    if (!response.ok) throw new Error('network');
-    state.data = await decryptEnvelope(await response.json(), $('#passphrase').value);
-    state.day = state.data.briefings[0].date;
-    state.tab = location.hash === '#chiikawa' ? 'chiikawa' : 'news'; state.search = ''; state.category = 'すべて';
-    $('#passphrase').value = '';
+    await savedKey.clear();
+    hasSavedKey = false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const clearError = '保存したキーを削除できませんでした。ブラウザのサイトデータを消してください。';
+lockButton.addEventListener('click', async () => {
+  showGate();
+  submit.disabled = true;
+  // A second tab might have saved a key since this tab was opened.
+  const cleared = rememberOption.hidden && !hasSavedKey || await forgetKey();
+  locks?.postMessage('lock');
+  status.textContent = cleared ? '' : clearError;
+  submit.disabled = false;
+  input.focus();
+});
+if (locks) locks.onmessage = ({ data }) => {
+  if (data === 'lock') {
+    hasSavedKey = false;
+    showGate();
+  }
+};
+
+async function fetchEnvelope() {
+  const response = await fetch('./data.enc.json', { cache: 'no-store', credentials: 'omit' });
+  if (!response.ok) throw new Error('network');
+  return response.json();
+}
+
+async function unlock(automatic) {
+  if (submit.disabled) return;
+  const attempt = ++generation;
+  const save = !automatic && remember.checked;
+  submit.disabled = true;
+  form.hidden = automatic;
+  status.textContent = '確認中';
+  let bytes;
+  try {
+    let record;
+    if (automatic) {
+      try {
+        record = await savedKey.read();
+      } catch {
+        if (attempt !== generation) return;
+        rememberOption.hidden = true;
+        status.textContent = 'このブラウザでは自動で開く設定を利用できません。';
+        return;
+      }
+      if (attempt !== generation) return;
+      rememberOption.hidden = false;
+      hasSavedKey = Boolean(record);
+      if (!record) { status.textContent = ''; return; }
+    } else {
+      bytes = new TextEncoder().encode(input.value.trim());
+      input.value = '';
+    }
+
+    // A failed download should never discard the device's saved key.
+    let envelope;
+    try {
+      envelope = await fetchEnvelope();
+    } catch {
+      if (attempt === generation) {
+        status.textContent = 'データを取得できませんでした。通信状態を確認して再読み込みしてください。';
+        lockButton.hidden = !hasSavedKey;
+      }
+      return;
+    }
+    if (attempt !== generation) return;
+
+    let data;
+    try {
+      const material = automatic ? await unsealPassphrase(record) : await importPassphrase(bytes);
+      data = await decryptEnvelope(envelope, material);
+    } catch {
+      if (attempt !== generation) return;
+      if (automatic) {
+        status.textContent = await forgetKey() ? '保存したキーでは開けません。閲覧キーを入力してください。' : clearError;
+      } else {
+        status.textContent = '開けませんでした。閲覧キーを確認してください。';
+      }
+      return;
+    }
+    if (attempt !== generation) return;
+    if (save) {
+      try {
+        const sealed = await sealPassphrase(bytes);
+        if (attempt !== generation) return;
+        await savedKey.write(sealed);
+        hasSavedKey = true;
+      } catch {
+        $('#save-status').textContent = 'キーを保存できませんでした。次回も入力が必要です。';
+      }
+    } else if (!automatic && hasSavedKey && !await forgetKey()) {
+      $('#save-status').textContent = clearError;
+    }
+    if (attempt !== generation) return;
+    state.data = data;
+    state.day = data.briefings[0].date;
+    state.tab = location.hash === '#chiikawa' ? 'chiikawa' : 'news';
     render();
-    $('#gate').hidden = true; $('#app').hidden = false; $('#lock').hidden = false;
+    input.value = ''; status.textContent = '';
+    $('#gate').hidden = true; $('#app').hidden = false; lockButton.hidden = false;
     $('#page-title').focus({ preventScroll: true });
   } catch {
-    state.data = null;
-    $('#gate-status').textContent = '開けませんでした。閲覧キーと通信状態を確認して、もう一度お試しください。';
+    showGate();
+    status.textContent = '表示できませんでした。再読み込みしてください。';
   } finally {
-    busy = false; $('#unlock').disabled = false;
+    bytes?.fill(0);
+    if (attempt === generation) {
+      form.hidden = false;
+      submit.disabled = false;
+    }
   }
+}
+
+form.addEventListener('submit', (event) => {
+  event.preventDefault();
+  if (!globalThis.crypto?.subtle) { status.textContent = 'HTTPSで開いてください。'; return; }
+  unlock(false);
 });
 
-$('#lock').addEventListener('click', () => {
-  state.data = null; state.day = null; state.search = ''; state.category = 'すべて'; state.newsLimit = 8; state.expandedNews.clear(); state.expandedWatch.clear();
-  $('#app').replaceChildren(); $('#app').hidden = true; $('#lock').hidden = true; $('#gate').hidden = false;
-  $('#gate-status').textContent = '';
-  $('#passphrase').value = ''; $('#passphrase').focus();
-  window.scrollTo({ top: 0, behavior: 'instant' });
-});
+// Discard the decrypted view before the browser snapshots a page for Back/Forward.
+window.addEventListener('pagehide', (event) => { if (event.persisted) showGate(); });
+window.addEventListener('pageshow', (event) => { if (event.persisted) unlock(true); });
+if (globalThis.crypto?.subtle) unlock(true);
