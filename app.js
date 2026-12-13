@@ -4,6 +4,21 @@ const sourceLabels = { checked: '確認済み', partial: '一部確認', unavail
 const state = { data: null, tab: 'news', day: null, category: 'すべて', search: '', watchKind: 'すべて', watchFinished: false };
 let busy = false;
 
+function displayText(value) {
+  return String(value).replaceAll('辿', 'たど').replaceAll('同梱', 'まとめて配送');
+}
+function labelText(value) {
+  return displayText(value).replace(/[、。·｜↗→←:：／]/g, ' ').replace(/\s+/g, ' ').trim();
+}
+function dateTime(value) {
+  const match = String(value || '').match(/^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2}))?/);
+  if (!match) return value || '未確認';
+  const [, year, month, day, hour, minute] = match;
+  return `${year}年${Number(month)}月${Number(day)}日${hour ? ` ${Number(hour)}時${minute}分` : ''}`;
+}
+function monthLabel(value) { return value.replace(/(\d{4})-(\d{2})/, (_, year, month) => `${year}年${Number(month)}月`); }
+
+
 function el(tag, attrs = {}, ...children) {
   const node = document.createElement(tag);
   for (const [name, value] of Object.entries(attrs)) {
@@ -11,7 +26,7 @@ function el(tag, attrs = {}, ...children) {
     else if (value !== false && value != null) node.setAttribute(name === 'className' ? 'class' : name, String(value));
   }
   for (const child of children.flat(Infinity)) {
-    if (child !== false && child != null) node.append(child instanceof Node ? child : document.createTextNode(String(child)));
+    if (child !== false && child != null) node.append(child instanceof Node ? child : document.createTextNode(['h1', 'h2', 'h3', 'summary', 'button', 'th', 'dt', 'label', 'a'].includes(tag) ? labelText(child) : displayText(child)));
   }
   return node;
 }
@@ -26,12 +41,12 @@ function link(url, text, className = '') {
 
 function dateLabel(value, full = false) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value || '')) return value || '未確認';
-  return new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', ...(full ? { year: 'numeric' } : {}), month: 'long', day: 'numeric', weekday: 'short' }).format(new Date(value + 'T00:00:00+09:00'));
+  return new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', ...(full ? { year: 'numeric' } : {}), month: 'long', day: 'numeric',  }).format(new Date(value + 'T00:00:00+09:00'));
 }
 
 function pill(text, style = '') { return el('span', { className: `pill ${style}` }, text); }
-function sectionTitle(kicker, title, side) {
-  return el('div', { className: 'section-heading' }, el('div', {}, el('p', { className: 'eyebrow' }, kicker), el('h2', {}, title)), side);
+function sectionTitle(title, side) {
+  return el('div', { className: 'section-heading' }, el('h2', {}, title), side);
 }
 function changeTab(tab) {
   state.tab = tab;
@@ -43,31 +58,29 @@ function changeTab(tab) {
 function currentNews() { return state.data.briefings.find((n) => n.date === state.day) || state.data.briefings[0]; }
 
 function navigation() {
-  return el('nav', { className: 'navigation', 'aria-label': '手帖のメニュー' },
-    ...[['news', '01', '今日の情報'], ['chiikawa', '02', 'ちいかわ'], ['money', '03', 'お金'], ['history', '04', '履歴']].map(([id, number, title]) =>
-      el('button', { type: 'button', className: `nav-item ${state.tab === id ? 'active' : ''}`, 'aria-current': state.tab === id ? 'page' : false, onclick: () => changeTab(id) }, el('span', { className: 'nav-number', 'aria-hidden': 'true' }, number), title)));
+  return el('nav', { className: 'navigation', 'aria-label': 'メニュー' },
+    ...[['news', 'ニュース'], ['chiikawa', 'ちいかわ'], ['money', '家計'], ['history', '履歴']].map(([id, title]) =>
+      el('button', { type: 'button', className: `nav-item ${state.tab === id ? 'active' : ''}`, 'aria-current': state.tab === id ? 'page' : false, onclick: () => changeTab(id) }, title)));
 }
 
 function headline() {
-  const titles = { news: ['DAILY BRIEFING', '今日の気になること。', '新しい発見を、日々の余白に。'], chiikawa: ['CHIIKAWA WATCH', 'ちいかわの、次の予定。', '全国の通販・店舗・イベントを、毎朝8時に確認。'], money: ['MONEY NOTES', 'これからのお金を、見渡す。', '記録した金額と、先の見通しを確認。'], history: ['ARCHIVE', 'これまでの手帖。', '読み返したい日の情報を、ここから。'] };
-  const [label, title, subtitle] = titles[state.tab];
-  return el('section', { className: 'page-intro' },
-    el('div', {}, el('p', { className: 'eyebrow' }, label), el('h1', { id: 'page-title', tabindex: '-1' }, title), el('p', { className: 'subtitle' }, subtitle)),
-    el('div', { className: 'edition' }, el('span', {}, state.tab === 'chiikawa' ? '最終確認' : state.tab === 'news' ? '収集日' : '最新の収集'), el('strong', {}, dateLabel(state.tab === 'chiikawa' ? (state.data.chiikawa?.as_of.slice(0, 10) || currentNews().date) : currentNews().date)), el('small', {}, currentNews().date.slice(0, 4))));
+  const title = { news: 'ニュース', chiikawa: 'ちいかわ', money: '家計', history: '履歴' }[state.tab];
+  return el('section', { className: 'page-intro' }, el('h1', { id: 'page-title', tabindex: '-1' }, title),
+    state.tab === 'news' && el('span', { className: 'page-date' }, dateLabel(currentNews().date, true)));
 }
 
 function jstDay(now = new Date()) { return new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Tokyo', year: 'numeric', month: '2-digit', day: '2-digit' }).format(now); }
 function watchTime(phase, side) {
   const at = phase[side + '_at'];
-  return at ? `${at.slice(0, 10)} ${at.slice(11, 16)}（日本時間）` : phase[side + '_date'] ? `${phase[side + '_date']}（時刻未発表）` : '未発表';
+  return at ? dateTime(at) : phase[side + '_date'] ? `${dateTime(phase[side + '_date'])} 時刻未発表` : '未発表';
 }
 function watchStatus(phase, now = new Date()) {
   if (phase.availability !== '未確認') return phase.availability;
   const today = jstDay(now);
   if ((phase.end_at && new Date(phase.end_at) <= now) || (phase.end_date && phase.end_date < today)) return '期間終了';
   if ((phase.start_at && new Date(phase.start_at) > now) || (phase.start_date && phase.start_date > today)) return '開始前';
-  if (phase.end_date === today) return '締切日・時刻未発表';
-  if (phase.start_at || phase.start_date || phase.end_at || phase.end_date) return '期間内・残枠等未確認';
+  if (phase.end_date === today) return '締切日 時刻未発表';
+  if (phase.start_at || phase.start_date || phase.end_at || phase.end_date) return '期間内';
   return '日程の確認待ち';
 }
 const watchEnded = (p) => ['期間終了', '完売', '受付終了', '中止'].includes(watchStatus(p));
@@ -86,18 +99,18 @@ function watchPoints(item, now = new Date()) {
 }
 
 export function watchCalendar(item, phase, now = new Date()) {
-  const escape = (s) => String(s).replaceAll('\\', '\\\\').replaceAll('\n', '\\n').replaceAll(';', '\\;').replaceAll(',', '\\,');
+  const escape = (s) => displayText(s).replaceAll('\\', '\\\\').replaceAll('\n', '\\n').replaceAll(';', '\\;').replaceAll(',', '\\,');
   const utc = (s) => new Date(s).toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z');
   const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Personal Journal//Chiikawa Watch//JA', 'CALSCALE:GREGORIAN'];
   for (const point of watchPoints({ ...item, phases: [phase] }, now)) {
-    lines.push('BEGIN:VEVENT', `UID:${item.id}-${phase.id}-${point.side}@personal-ledger.local`, `DTSTAMP:${utc(now)}`, `SUMMARY:${escape(item.title + '｜' + phase.label + ' ' + point.label)}`);
+    lines.push('BEGIN:VEVENT', `UID:${item.id}-${phase.id}-${point.side}@personal-ledger.local`, `DTSTAMP:${utc(now)}`, `SUMMARY:${escape(item.title + ' ' + phase.label + ' ' + point.label)}`);
     if (point.value.includes('T')) {
       lines.push(`DTSTART:${utc(point.value)}`, `DTEND:${utc(new Date(new Date(point.value).getTime() + 60000))}`, 'BEGIN:VALARM', 'TRIGGER:-PT1H', 'ACTION:DISPLAY', `DESCRIPTION:${escape(phase.label + ' ' + point.label)}`, 'END:VALARM');
     } else {
       const next = new Date(point.value + 'T00:00:00Z'); next.setUTCDate(next.getUTCDate() + 1);
       lines.push(`DTSTART;VALUE=DATE:${point.value.replaceAll('-', '')}`, `DTEND;VALUE=DATE:${next.toISOString().slice(0, 10).replaceAll('-', '')}`);
     }
-    lines.push(`DESCRIPTION:${escape([phase.kind + '・' + phase.purpose, phase.note, '時刻未発表の日付は終日の予定です。最新条件は公式で再確認してください。', ...item.requirements].join('\n'))}`, `URL:${phase.url || item.url}`, 'END:VEVENT');
+    lines.push(`DESCRIPTION:${escape([phase.kind + ' ' + phase.purpose, phase.note, '時刻未発表の日付は終日の予定です。最新条件は公式で再確認してください。', ...item.requirements].join('\n'))}`, `URL:${phase.url || item.url}`, 'END:VEVENT');
   }
   lines.push('END:VCALENDAR');
   return lines.map((line) => {
@@ -115,18 +128,25 @@ function downloadCalendar(item, phase) {
 
 function watchCard(item) {
   const phases = state.watchKind === 'すべて' ? item.phases : item.phases.filter((p) => p.kind === state.watchKind);
+  const sources = [...new Map([{ url: item.url, label: '公式案内' }, ...item.sources].map((source) => [source.url, source])).values()];
   return el('article', { className: 'watch-card panel' },
-    el('div', { className: 'article-meta' }, pill(item.seller), el('span', {}, item.venue)),
-    el('h2', {}, link(item.url, item.title)), el('p', { className: 'article-summary' }, item.summary),
-    el('div', { className: 'watch-phases' }, ...phases.map((p) => el('section', { className: `watch-phase ${watchEnded(p) ? 'ended-phase' : ''}` },
-      el('div', { className: 'watch-phase-heading' }, el('h3', {}, p.label), pill(watchStatus(p), watchEnded(p) ? 'unavailable' : p.kind === '抽選' ? 'partial' : 'checked')),
-      el('p', { className: 'watch-kind' }, `${p.kind} ／ ${p.purpose}`),
-      el('dl', { className: 'watch-dates' }, el('dt', {}, p.kind === '当落発表' ? '発表' : '開始'), el('dd', {}, watchTime(p, 'start')), el('dt', {}, p.kind === '開催' ? '終了' : '締切'), el('dd', {}, watchTime(p, 'end'))),
-      p.note && el('p', { className: 'fine-print' }, p.note),
-      el('div', { className: 'watch-phase-actions' }, link(p.url || item.url, '公式の受付案内 ↗', 'source-link'), watchPoints({ ...item, phases: [p] }).length > 0 && el('button', { className: 'text-button', type: 'button', onclick: () => downloadCalendar(item, p) }, '予定を保存 .ics'))))),
-    item.requirements.length > 0 && el('details', { className: 'watch-requirements' }, el('summary', {}, '申込前に確認する条件'), el('ul', {}, ...item.requirements.map((s) => el('li', {}, s)))),
+    el('div', { className: 'article-meta' }, el('span', {}, item.seller), el('span', {}, item.venue)),
+    el('h2', {}, item.title), el('p', { className: 'article-summary' }, item.summary),
+    el('div', { className: 'watch-phases' }, ...phases.map((p) => {
+      const urgent = watchPoints({ ...item, phases: [p] }).filter((point) => point.value.includes('T') && point.when - Date.now() <= 86400000).sort((a, b) => a.when - b.when)[0];
+      const status = urgent ? (urgent.side === 'end' ? '締切間近' : p.kind === '当落発表' ? '発表間近' : '開始間近') : watchStatus(p);
+      return el('section', { className: `watch-phase ${watchEnded(p) ? 'ended-phase' : ''}` },
+        el('div', { className: 'watch-phase-heading' }, el('h3', {}, p.label), pill(status)),
+        el('p', { className: 'watch-kind' }, p.purpose),
+        el('dl', { className: 'watch-dates' }, el('dt', {}, p.kind === '当落発表' ? '発表' : '開始'), el('dd', {}, watchTime(p, 'start')),
+          p.kind !== '当落発表' && [el('dt', {}, p.kind === '開催' ? '終了' : '締切'), el('dd', {}, watchTime(p, 'end'))]),
+        p.note && el('p', { className: 'fine-print' }, p.note),
+        el('div', { className: 'watch-phase-actions' }, p.url && p.url !== item.url && link(p.url, '申込先', 'source-link'),
+          watchPoints({ ...item, phases: [p] }).length > 0 && el('button', { className: 'text-button', type: 'button', onclick: () => downloadCalendar(item, p) }, '予定を保存')));
+    })),
+    item.requirements.length > 0 && el('details', { className: 'watch-requirements' }, el('summary', {}, '申込条件'), el('ul', {}, ...item.requirements.map((text) => el('li', {}, text)))),
     item.notes.length > 0 && el('p', { className: 'fine-print watch-notes' }, item.notes.join(' ')),
-    el('div', { className: 'article-bottom' }, el('span', {}, `確認 ${item.checked_at.slice(0, 16).replace('T', ' ')}`), ...item.sources.map((s) => link(s.url, s.label + ' ↗'))));
+    el('div', { className: 'article-bottom' }, item.checked_at !== state.data.chiikawa.as_of && el('span', {}, `確認 ${dateTime(item.checked_at)}`), ...sources.map((source) => link(source.url, source.label))));
 }
 
 function renderWatchItems() {
@@ -142,34 +162,35 @@ function renderWatchItems() {
 
 function chiikawaView() {
   const data = state.data.chiikawa;
-  if (!data) return el('p', { className: 'empty-state' }, 'ちいかわの情報は、次の収集後に表示します。');
-  const now = new Date(), tomorrow = jstDay(new Date(now.getTime() + 86400000));
-  const soon = data.items.flatMap((item) => watchPoints(item, now)).filter((p) => p.value.includes('T') ? p.when - now.getTime() <= 86400000 : p.value <= tomorrow).sort((a, b) => a.when - b.when);
+  if (!data) return el('p', { className: 'empty-state' }, '収集結果はまだありません。');
+  const now = new Date();
   return el('div', { className: 'watch-content' },
-    el('p', { className: 'snapshot-note' }, `最終確認 ${data.as_of.slice(0, 16).replace('T', ' ')}（日本時間） · 全国対象 · 毎朝8時に収集`),
-    (now.getTime() - new Date(data.as_of).getTime() > 30 * 3600000) && el('p', { className: 'watch-stale' }, '前回確認から時間が経っています。開始時刻・受付状況は公式ページで再確認してください。'),
-    el('section', { className: 'watch-upcoming panel' }, sectionTitle('DON’T MISS', 'まもなくの開始・締切', pill('24時間以内・明日まで')),
-      soon.length ? soon.map((p) => el('div', { className: 'watch-deadline' }, el('div', {}, el('strong', {}, `${p.label} ${watchTime(p.phase, p.side)}`), el('p', {}, `${p.item.title}｜${p.phase.label}`)), link(p.phase.url || p.item.url, '公式へ ↗'))) : el('p', { className: 'fine-print' }, '確認済みの情報には、直近の開始・締切はありません。未確認候補もご確認ください。')),
-    el('p', { className: 'fine-print watch-explanation' }, '入店券と商品購入、抽選と先着、通常販売と受注を分けて表示します。期間内でも在庫や空き枠があるとは限りません。予定の保存は任意です。'),
-    el('div', { className: 'news-toolbar' }, el('div', {}, el('span', { className: 'small-heading' }, '販売・イベント一覧'), el('span', { className: 'count', id: 'watch-count', role: 'status' })),
-      el('label', { className: 'watch-finished' }, el('input', { type: 'checkbox', checked: state.watchFinished, onchange: (e) => { state.watchFinished = e.target.checked; renderWatchItems(); } }), '終了分も表示')),
-    el('div', { className: 'filters' }, ...['すべて', ...new Set(data.items.flatMap((i) => i.phases.map((p) => p.kind)))].map((kind) => el('button', { type: 'button', className: 'filter watch-filter', 'data-kind': kind, onclick: () => { state.watchKind = kind; renderWatchItems(); } }, kind))),
+    el('div', { className: 'collection-meta' }, el('span', {}, `最終確認 ${dateTime(data.as_of)}`), el('span', {}, '全国対象'), el('span', {}, '毎朝8時に収集')),
+    (now - new Date(data.as_of) > 30 * 3600000) && el('p', { className: 'watch-stale' }, '前回の確認から30時間以上経過しています。受付状況は公式ページで確認してください。'),
+    el('div', { className: 'news-toolbar' }, el('span', { className: 'count', id: 'watch-count', role: 'status' }),
+      el('label', { className: 'watch-finished' }, el('input', { type: 'checkbox', checked: state.watchFinished, onchange: (event) => { state.watchFinished = event.target.checked; renderWatchItems(); } }), '終了した案件も表示')),
+    el('div', { className: 'filters' }, ...['すべて', ...new Set(data.items.flatMap((item) => item.phases.map((phase) => phase.kind)))].map((kind) => el('button', { type: 'button', className: 'filter watch-filter', 'data-kind': kind, onclick: () => { state.watchKind = kind; renderWatchItems(); } }, kind))),
     el('div', { id: 'watch-list', className: 'watch-grid' }),
-    data.candidates.length > 0 && el('section', { className: 'panel watch-candidates' }, sectionTitle('NEEDS CONFIRMATION', '公式詳細の確認待ち'), ...data.candidates.map((c) => el('div', { className: 'watch-candidate' }, el('h3', {}, link(c.url, c.title)), el('p', { className: 'fine-print' }, c.reason)))),
-    el('section', { className: 'panel watch-sources' }, sectionTitle('SOURCE NOTES', '今回の確認範囲'), ...data.source_checks.map((s) => el('details', { className: 'source-detail' }, el('summary', {}, link(s.url, s.name), pill(sourceLabels[s.status], s.status)), el('p', { className: 'fine-print' }, s.note)))));
+    data.candidates.length > 0 && el('section', { className: 'panel watch-candidates' }, sectionTitle('確認待ち'), ...data.candidates.map((candidate) => el('div', { className: 'watch-candidate' }, el('h3', {}, link(candidate.url, candidate.title)), el('p', { className: 'fine-print' }, candidate.reason)))),
+    el('details', { className: 'panel watch-sources' }, el('summary', {}, '収集範囲'),
+      el('p', { className: 'fine-print' }, '残枠や在庫は公式ページで確認してください。'),
+      ...data.source_checks.map((source) => el('details', { className: 'source-detail' }, el('summary', {}, link(source.url, source.name), pill(sourceLabels[source.status])), el('p', { className: 'fine-print' }, source.note)))));
 }
 
-function articleCard(item, index) {
-  const meta = el('div', { className: 'article-meta' }, pill(item.category), el('span', {}, `${item.date_label || '発表'} ${item.published}`));
-  const card = el('article', { className: `news-card ${index === 0 && !state.search && state.category === 'すべて' ? 'featured' : ''}` },
-    el('div', { className: 'article-number', 'aria-hidden': 'true' }, String(index + 1).padStart(2, '0')),
-    el('div', { className: 'article-body' }, meta, el('h3', {}, link(item.url, item.title)), el('p', { className: 'article-summary' }, item.summary)));
+function categoryLabel(value) {
+  return { 'AI・開発': 'AI開発', 'クラウド・開発基盤': '開発基盤', 'セキュリティ・障害': 'セキュリティ', '家計・制度': '家計と制度' }[value] || value;
+}
+function articleCard(item) {
+  const card = el('article', { className: 'news-card' },
+    el('div', { className: 'article-body' },
+      el('div', { className: 'article-meta' }, pill(categoryLabel(item.category)), el('span', {}, `${item.date_label || '発表'} ${dateLabel(item.published, true)}`)),
+      el('h2', {}, item.title), el('p', { className: 'article-summary' }, item.summary)));
   const body = card.lastElementChild;
   if (item.relevance || item.action || item.older_reason) body.append(el('details', { className: 'article-details' },
-    el('summary', {}, '補足を読む'),
-    item.relevance && el('p', {}, item.relevance), item.action && el('p', {}, `確認すること：${item.action}`), item.older_reason && el('p', {}, `今回扱う理由：${item.older_reason}`)));
-  body.append(el('div', { className: 'article-bottom' }, el('span', {}, item.publisher), link(item.url, '原文を読む ↗', 'source-link')));
-  if (item.discoveries?.length) body.append(el('div', { className: 'discovery-links' }, el('span', {}, '話題の入口'), ...item.discoveries.map((d) => link(d.url, `${d.source}${d.access === 'search_only' ? '（検索結果）' : ''} ↗`))));
+    el('summary', {}, '補足'), item.relevance && el('p', {}, item.relevance), item.action && el('p', {}, item.action), item.older_reason && el('p', {}, item.older_reason)));
+  body.append(el('div', { className: 'article-bottom' }, el('span', {}, item.publisher), link(item.url, '原文', 'source-link')));
+  const discussions = item.discoveries?.filter((source) => source.url !== item.url) || [];
+  if (discussions.length) body.append(el('div', { className: 'discovery-links' }, el('span', {}, '関連情報'), ...discussions.map((source) => link(source.url, `${source.source}${source.access === 'search_only' ? ' 検索結果' : ''}`))));
   return card;
 }
 
@@ -186,38 +207,23 @@ function renderArticles() {
   }
 }
 
-function financeAside() {
-  const finance = state.data.finance;
-  const balance = finance?.balances?.[0];
-  return el('section', { className: 'aside-card money-aside' },
-    el('p', { className: 'eyebrow' }, 'MONEY AT A GLANCE'), el('h2', {}, 'お金のメモ'),
-    balance ? [el('p', { className: 'balance-label' }, `${balance.name}の記録残高`), el('p', { className: 'aside-amount' }, yen(balance.amount)), el('p', { className: 'fine-print' }, `${balance.as_of} 時点`)] : el('p', { className: 'fine-print' }, '共有用の残高はまだありません。'),
-    el('hr'), el('h3', { className: 'small-heading' }, '登録されている支払予定'),
-    ...(finance?.payments?.slice(0, 2) || []).map((p) => el('div', { className: 'mini-payment' }, el('div', {}, el('small', {}, p.day), el('span', {}, p.name)), el('strong', {}, yen(p.amount)))),
-    el('p', { className: 'fine-print' }, '最新の共有用集計です。記録後の入出金や未取得の明細は含みません。'),
-    el('button', { className: 'secondary-button', type: 'button', onclick: () => changeTab('money') }, 'お金の見通しを確認 →'));
-}
-
 function coverageCard(news) {
-  return el('section', { className: 'aside-card coverage-card' }, el('p', { className: 'eyebrow' }, 'SOURCE NOTES'), el('h2', {}, '今回の収集範囲'),
-    el('p', { className: 'fine-print' }, '読めた公開情報の範囲です。各サービスの全投稿を網羅しているわけではありません。'),
-    ...news.source_checks.map((s) => el('details', { className: 'source-detail' },
-      el('summary', {}, el('span', {}, s.source), pill(sourceLabels[s.status], s.status)),
-      el('p', { className: 'fine-print' }, s.note), el('div', { className: 'source-urls' }, ...s.urls.map((url, i) => link(url, `確認先 ${i + 1} ↗`))))));
+  return el('details', { className: 'panel coverage-card' }, el('summary', {}, '収集範囲'),
+    el('p', { className: 'fine-print' }, '公開情報を確認した範囲です。全投稿を調べたものではありません。'),
+    ...news.source_checks.map((source) => el('details', { className: 'source-detail' },
+      el('summary', {}, el('span', {}, source.source), pill(sourceLabels[source.status])),
+      el('p', { className: 'fine-print' }, source.note), el('div', { className: 'source-urls' }, ...source.urls.map((url, index) => link(url, `確認先 ${index + 1}`))))));
 }
 
 function newsView() {
   const news = currentNews();
-  const categories = ['すべて', ...new Set(news.items.map((i) => i.category))];
-  const search = el('input', { id: 'news-search', type: 'search', placeholder: '気になるキーワードを探す', 'aria-label': '記事を検索', autocomplete: 'off', oninput: (e) => { state.search = e.target.value; renderArticles(); } });
+  const categories = ['すべて', ...new Set(news.items.map((item) => item.category))];
+  const search = el('input', { id: 'news-search', type: 'search', placeholder: '記事を検索', 'aria-label': '記事を検索', autocomplete: 'off', oninput: (event) => { state.search = event.target.value; renderArticles(); } });
   search.value = state.search;
-  return el('div', { className: 'content-grid' },
-    el('section', { className: 'news-column', 'aria-label': '収集した記事' },
-      el('div', { className: 'news-toolbar' }, el('div', {}, el('span', { className: 'small-heading' }, '今日のピックアップ'), el('span', { id: 'result-count', className: 'count', role: 'status' })), search),
-      el('div', { className: 'filters', 'aria-label': '記事の分類' }, ...categories.map((name) => el('button', { type: 'button', className: 'filter', 'data-category': name, onclick: () => { state.category = name; renderArticles(); } }, name))),
-      news.research_note && el('details', { className: 'research-note' }, el('summary', {}, '今回の更新メモ'), el('p', {}, news.research_note)),
-      el('div', { id: 'news-list', className: 'news-list' })),
-    el('aside', { className: 'sidebar' }, financeAside(), coverageCard(news)));
+  return el('section', { className: 'news-column', 'aria-label': '記事一覧' },
+    el('div', { className: 'news-toolbar' }, el('span', { id: 'result-count', className: 'count', role: 'status' }), search),
+    el('div', { className: 'filters', 'aria-label': '分類' }, ...categories.map((name) => el('button', { type: 'button', className: 'filter', 'data-category': name, onclick: () => { state.category = name; renderArticles(); } }, categoryLabel(name)))),
+    el('div', { id: 'news-list', className: 'news-list' }), coverageCard(news));
 }
 
 function moneyView() {
@@ -225,43 +231,40 @@ function moneyView() {
   if (!f) return el('p', { className: 'empty-state' }, '家計の共有用集計はまだありません。');
   const amount = (value) => el('strong', { className: `money-value ${value < 0 ? 'negative' : ''}` }, yen(value));
   const cards = el('div', { className: 'money-metrics' },
-    ...f.balances.map((b) => el('section', { className: 'metric balance-metric' }, el('p', {}, `${b.name}の記録残高`), amount(b.amount), el('small', {}, `${b.as_of} 時点`))),
-    ...[['記録分の入金', f.summary.income], ['記録分の出金', -f.summary.expense]].map(([label, value]) => el('section', { className: 'metric' }, el('p', {}, label), f.actual_count ? amount(value) : el('strong', {}, '未集計'), el('small', {}, `${f.month}・支払日基準`))));
-  const schedule = el('section', { className: 'panel' }, sectionTitle('PAYMENT SCHEDULE', 'これからの支払予定', pill(`${f.payments.length}件`)),
+    ...f.balances.map((b) => el('section', { className: 'metric balance-metric' }, el('p', {}, `${b.name}の記録残高`), amount(b.amount), el('small', {}, `${dateTime(b.as_of)} 時点`))),
+    ...[['記録分の入金', f.summary.income], ['記録分の出金', -f.summary.expense]].map(([label, value]) => el('section', { className: 'metric' }, el('p', {}, label), f.actual_count ? amount(value) : el('strong', {}, '未集計'))));
+  const schedule = el('section', { className: 'panel' }, sectionTitle('支払予定', pill(`${f.payments.length}件`)),
     el('div', { className: 'payments' }, ...f.payments.map((p) => el('div', { className: 'payment-row' },
-      el('div', { className: 'payment-date' }, el('strong', {}, p.day.slice(8)), el('small', {}, `${p.day.slice(0, 4)}.${p.day.slice(5, 7)}`)),
+      el('div', { className: 'payment-date' }, el('strong', {}, p.day.slice(8)), el('small', {}, monthLabel(p.day.slice(0, 7)))),
       el('div', { className: 'payment-name' }, el('h3', {}, p.name), el('span', {}, p.kind), p.provisional && pill('請求未確定', 'partial')),
       el('strong', { className: 'payment-amount' }, yen(p.amount))))));
-  const forecast = f.cashflow && el('section', { className: 'panel' }, sectionTitle('CASHFLOW OUTLOOK', '条件付きの資金繰り'),
-    el('p', { className: 'fine-print' }, `試算の基準日 ${f.cashflow.as_of}。${f.cashflow.note}`),
+  const forecast = f.cashflow && el('section', { className: 'panel' }, sectionTitle('条件付きの資金繰り'),
+    el('p', { className: 'fine-print' }, `基準日 ${dateTime(f.cashflow.as_of)}。${f.cashflow.note}`),
     el('div', { className: 'table-wrap' }, el('table', { className: 'forecast-table' },
       el('thead', {}, el('tr', {}, ...['対象月', '条件付き月末残高', '支出が増えた場合'].map((s) => el('th', { scope: 'col' }, s)))),
-      el('tbody', {}, ...f.cashflow.rows.map((r) => el('tr', {}, el('th', { scope: 'row' }, r.month), el('td', {}, amount(r.planned_end)), el('td', {}, amount(r.higher_spending_end))))))),
-    el('div', { className: 'conditions' }, el('h3', { className: 'small-heading' }, 'この試算が前提にしていること'), el('ul', {}, ...f.cashflow.conditions.map((s) => el('li', {}, s)))),
-    f.cashflow.reported_payments?.length > 0 && el('details', { className: 'article-details' }, el('summary', {}, '本人申告・原本未取得の支払額'), ...f.cashflow.reported_payments.map((p) => el('p', {}, `${p.month} ${p.name} ${yen(p.amount)} — ${p.status}`))));
+      el('tbody', {}, ...f.cashflow.rows.map((r) => el('tr', {}, el('th', { scope: 'row' }, monthLabel(r.month)), el('td', {}, amount(r.planned_end)), el('td', {}, amount(r.higher_spending_end))))))),
+    el('div', { className: 'conditions' }, el('h3', { className: 'small-heading' }, '試算の条件'), el('ul', {}, ...f.cashflow.conditions.map((s) => el('li', {}, s)))),
+    f.cashflow.reported_payments?.length > 0 && el('details', { className: 'article-details' }, el('summary', {}, '原本未確認の支払額'), ...f.cashflow.reported_payments.map((p) => el('p', {}, `${monthLabel(p.month)} ${p.name} ${yen(p.amount)} ${p.status}`))));
   const maximum = Math.max(1, ...f.spending_by_category.map((c) => Math.abs(c.amount)));
-  const categories = el('section', { className: 'panel' }, sectionTitle('SPENDING NOTES', '記録分の支出内訳'),
-    el('p', { className: 'fine-print' }, `${f.month}・取得済みの明細 ${f.actual_count}件。未取得の明細は含みません。`),
+  const categories = el('section', { className: 'panel' }, sectionTitle('記録分の支出内訳'),
+    el('p', { className: 'fine-print' }, `記録済みの明細 ${f.actual_count}件`),
     ...f.spending_by_category.map((c) => el('div', { className: 'category-row' }, el('span', {}, c.category), el('strong', {}, yen(Math.abs(c.amount))), el('progress', { value: Math.abs(c.amount), max: maximum, 'aria-label': `${c.category} ${yen(Math.abs(c.amount))}` }))));
-  const coverage = el('section', { className: 'panel' }, sectionTitle('DATA COVERAGE', '明細の取得状況'),
+  const coverage = el('section', { className: 'panel' }, sectionTitle('明細の取得状況'),
     el('p', { className: 'fine-print' }, '最新日まで全件取得できているという意味ではありません。明細がない月の支出は未集計です。'),
     ...f.coverage.map((c) => el('div', { className: 'coverage-row' }, el('strong', {}, c.name), el('span', {}, `利用日 ${c.last_usage || '未取得'}`), el('span', {}, `支払日 ${c.last_payment || '未取得'}`), pill(c.month_count ? `対象月 ${c.month_count}件` : '対象月は未集計', c.month_count ? 'checked' : 'partial'))));
-  return el('div', { className: 'money-content' }, el('p', { className: 'snapshot-note' }, `家計集計の作成：${f.generated_at}　／　対象月：${f.month}`), cards,
-    el('p', { className: 'fine-print' }, '残高は記録時点の金額です。現在使える金額や日々の支払可能性を示すものではありません。'),
+  return el('div', { className: 'money-content' }, el('div', { className: 'collection-meta' }, el('span', {}, `対象月 ${monthLabel(f.month)}`), el('span', {}, '支払日基準'), el('span', {}, `集計 ${dateTime(f.generated_at)}`)), cards,
+    el('p', { className: 'fine-print' }, '残高は記録時点の金額です。記録後の入出金や未取得の明細は含みません。'),
     el('div', { className: 'money-grid' }, el('div', { className: 'panel-stack' }, schedule, forecast), el('div', { className: 'panel-stack' }, categories, coverage)));
 }
 
 function historyView() {
   return el('section', { className: 'archive-grid', 'aria-label': '収集日の一覧' }, ...state.data.briefings.map((news) =>
-    el('article', { className: 'archive-card' }, el('p', { className: 'eyebrow' }, news.date === state.data.briefings[0].date ? 'LATEST EDITION' : 'PAST EDITION'),
-      el('h2', {}, dateLabel(news.date, true)), el('p', { className: 'subtitle' }, `${news.items.length}件の情報`),
-      el('p', { className: 'archive-preview' }, news.items.slice(0, 3).map((i) => i.title).join(' / ')),
-      el('button', { type: 'button', className: 'secondary-button', onclick: () => { state.day = news.date; state.category = 'すべて'; state.search = ''; changeTab('news'); } }, 'この日の手帖をひらく →'))));
+    el('article', { className: 'archive-card' }, el('h2', {}, dateLabel(news.date, true)), el('p', {}, `${news.items.length}件`),
+      el('button', { type: 'button', className: 'secondary-button', onclick: () => { state.day = news.date; state.category = 'すべて'; state.search = ''; changeTab('news'); } }, '記事を表示'))));
 }
 
 function render() {
-  $('#app').replaceChildren(navigation(), headline(), state.tab === 'news' ? newsView() : state.tab === 'chiikawa' ? chiikawaView() : state.tab === 'money' ? moneyView() : historyView(),
-    el('div', { className: 'app-end' }, el('span', {}, '手元の記録を、ひとつずつ。'), link('https://github.com/k0825/personal-ledger/blob/main/life/today.md', 'GitHubで確認 ↗')));
+  $('#app').replaceChildren(navigation(), headline(), state.tab === 'news' ? newsView() : state.tab === 'chiikawa' ? chiikawaView() : state.tab === 'money' ? moneyView() : historyView());
   if (state.tab === 'news') renderArticles();
   if (state.tab === 'chiikawa' && state.data.chiikawa) renderWatchItems();
 }
@@ -281,10 +284,10 @@ export async function decryptEnvelope(envelope, passphrase) {
 $('#unlock-form').addEventListener('submit', async (event) => {
   event.preventDefault();
   if (busy) return;
-  if (!globalThis.crypto?.subtle) { $('#gate-status').textContent = 'HTTPSのURLで開いてください。このブラウザでは手帖を開けません。'; return; }
+  if (!globalThis.crypto?.subtle) { $('#gate-status').textContent = 'HTTPSのURLで開いてください。このブラウザでは表示できません。'; return; }
   busy = true;
   $('#unlock').disabled = true;
-  $('#gate-status').textContent = '手帖をひらいています…';
+  $('#gate-status').textContent = '確認中';
   try {
     const response = await fetch('./data.enc.json', { cache: 'no-store', credentials: 'omit' });
     if (!response.ok) throw new Error('network');
@@ -306,7 +309,7 @@ $('#unlock-form').addEventListener('submit', async (event) => {
 $('#lock').addEventListener('click', () => {
   state.data = null; state.day = null; state.search = ''; state.category = 'すべて';
   $('#app').replaceChildren(); $('#app').hidden = true; $('#lock').hidden = true; $('#gate').hidden = false;
-  $('#gate-status').textContent = '手帖を閉じました。もう一度開くには閲覧キーを入力してください。';
+  $('#gate-status').textContent = '';
   $('#passphrase').value = ''; $('#passphrase').focus();
   window.scrollTo({ top: 0, behavior: 'instant' });
 });

@@ -1,11 +1,11 @@
 {
-  "name": "日々の手帖",
-  "short_name": "手帖",
+  "name": "生活情報",
+  "short_name": "生活情報",
   "lang": "ja",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
-  "background_color": "#f4f2eb",
-  "theme_color": "#f4f2eb",
+  "background_color": "#ffffff",
+  "theme_color": "#ffffff",
   "icons": [{"src":"./icon.svg","sizes":"any","type":"image/svg+xml","purpose":"any"}]
 }
