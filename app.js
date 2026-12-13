@@ -1,7 +1,7 @@
 const $ = (selector) => document.querySelector(selector);
 const yen = (n) => new Intl.NumberFormat('ja-JP', { style: 'currency', currency: 'JPY', maximumFractionDigits: 0 }).format(n);
 const sourceLabels = { checked: '確認済み', partial: '一部確認', unavailable: '未取得' };
-const state = { data: null, tab: 'news', day: null, category: 'すべて', search: '' };
+const state = { data: null, tab: 'news', day: null, category: 'すべて', search: '', watchKind: 'すべて', watchFinished: false };
 let busy = false;
 
 function el(tag, attrs = {}, ...children) {
@@ -35,6 +35,7 @@ function sectionTitle(kicker, title, side) {
 }
 function changeTab(tab) {
   state.tab = tab;
+  window.history.replaceState(null, '', tab === 'chiikawa' ? '#chiikawa' : location.pathname);
   render();
   window.scrollTo({ top: 0, behavior: 'instant' });
   $('#page-title').focus({ preventScroll: true });
@@ -43,16 +44,119 @@ function currentNews() { return state.data.briefings.find((n) => n.date === stat
 
 function navigation() {
   return el('nav', { className: 'navigation', 'aria-label': '手帖のメニュー' },
-    ...[['news', '01', '今日の情報'], ['money', '02', 'お金'], ['history', '03', '履歴']].map(([id, number, title]) =>
+    ...[['news', '01', '今日の情報'], ['chiikawa', '02', 'ちいかわ'], ['money', '03', 'お金'], ['history', '04', '履歴']].map(([id, number, title]) =>
       el('button', { type: 'button', className: `nav-item ${state.tab === id ? 'active' : ''}`, 'aria-current': state.tab === id ? 'page' : false, onclick: () => changeTab(id) }, el('span', { className: 'nav-number', 'aria-hidden': 'true' }, number), title)));
 }
 
 function headline() {
-  const titles = { news: ['DAILY BRIEFING', '今日の気になること。', '新しい発見を、日々の余白に。'], money: ['MONEY NOTES', 'これからのお金を、見渡す。', '記録した金額と、先の見通しを確認。'], history: ['ARCHIVE', 'これまでの手帖。', '読み返したい日の情報を、ここから。'] };
+  const titles = { news: ['DAILY BRIEFING', '今日の気になること。', '新しい発見を、日々の余白に。'], chiikawa: ['CHIIKAWA WATCH', 'ちいかわの、次の予定。', '全国の通販・店舗・イベントを、毎朝8時に確認。'], money: ['MONEY NOTES', 'これからのお金を、見渡す。', '記録した金額と、先の見通しを確認。'], history: ['ARCHIVE', 'これまでの手帖。', '読み返したい日の情報を、ここから。'] };
   const [label, title, subtitle] = titles[state.tab];
   return el('section', { className: 'page-intro' },
     el('div', {}, el('p', { className: 'eyebrow' }, label), el('h1', { id: 'page-title', tabindex: '-1' }, title), el('p', { className: 'subtitle' }, subtitle)),
-    el('div', { className: 'edition' }, el('span', {}, state.tab === 'news' ? '収集日' : '最新の収集'), el('strong', {}, dateLabel(currentNews().date)), el('small', {}, currentNews().date.slice(0, 4))));
+    el('div', { className: 'edition' }, el('span', {}, state.tab === 'chiikawa' ? '最終確認' : state.tab === 'news' ? '収集日' : '最新の収集'), el('strong', {}, dateLabel(state.tab === 'chiikawa' ? (state.data.chiikawa?.as_of.slice(0, 10) || currentNews().date) : currentNews().date)), el('small', {}, currentNews().date.slice(0, 4))));
+}
+
+function jstDay(now = new Date()) { return new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Tokyo', year: 'numeric', month: '2-digit', day: '2-digit' }).format(now); }
+function watchTime(phase, side) {
+  const at = phase[side + '_at'];
+  return at ? `${at.slice(0, 10)} ${at.slice(11, 16)}（日本時間）` : phase[side + '_date'] ? `${phase[side + '_date']}（時刻未発表）` : '未発表';
+}
+function watchStatus(phase, now = new Date()) {
+  if (phase.availability !== '未確認') return phase.availability;
+  const today = jstDay(now);
+  if ((phase.end_at && new Date(phase.end_at) <= now) || (phase.end_date && phase.end_date < today)) return '期間終了';
+  if ((phase.start_at && new Date(phase.start_at) > now) || (phase.start_date && phase.start_date > today)) return '開始前';
+  if (phase.end_date === today) return '締切日・時刻未発表';
+  if (phase.start_at || phase.start_date || phase.end_at || phase.end_date) return '期間内・残枠等未確認';
+  return '日程の確認待ち';
+}
+const watchEnded = (p) => ['期間終了', '完売', '受付終了', '中止'].includes(watchStatus(p));
+function watchPoints(item, now = new Date()) {
+  const rows = [];
+  for (const phase of item.phases) {
+    if (['完売', '受付終了', '中止'].includes(phase.availability)) continue;
+    for (const side of ['start', 'end']) {
+      const value = phase[side + '_at'] || phase[side + '_date'];
+      if (!value) continue;
+      if (value.includes('T') ? new Date(value) < now : value < jstDay(now)) continue;
+      rows.push({ item, phase, side, value, when: new Date(value.includes('T') ? value : value + 'T00:00:00+09:00').getTime(), label: side === 'end' ? (phase.kind === '開催' ? '終了' : '締切') : phase.kind === '当落発表' ? '発表' : '開始' });
+    }
+  }
+  return rows;
+}
+
+export function watchCalendar(item, phase, now = new Date()) {
+  const escape = (s) => String(s).replaceAll('\\', '\\\\').replaceAll('\n', '\\n').replaceAll(';', '\\;').replaceAll(',', '\\,');
+  const utc = (s) => new Date(s).toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z');
+  const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Personal Journal//Chiikawa Watch//JA', 'CALSCALE:GREGORIAN'];
+  for (const point of watchPoints({ ...item, phases: [phase] }, now)) {
+    lines.push('BEGIN:VEVENT', `UID:${item.id}-${phase.id}-${point.side}@personal-ledger.local`, `DTSTAMP:${utc(now)}`, `SUMMARY:${escape(item.title + '｜' + phase.label + ' ' + point.label)}`);
+    if (point.value.includes('T')) {
+      lines.push(`DTSTART:${utc(point.value)}`, `DTEND:${utc(new Date(new Date(point.value).getTime() + 60000))}`, 'BEGIN:VALARM', 'TRIGGER:-PT1H', 'ACTION:DISPLAY', `DESCRIPTION:${escape(phase.label + ' ' + point.label)}`, 'END:VALARM');
+    } else {
+      const next = new Date(point.value + 'T00:00:00Z'); next.setUTCDate(next.getUTCDate() + 1);
+      lines.push(`DTSTART;VALUE=DATE:${point.value.replaceAll('-', '')}`, `DTEND;VALUE=DATE:${next.toISOString().slice(0, 10).replaceAll('-', '')}`);
+    }
+    lines.push(`DESCRIPTION:${escape([phase.kind + '・' + phase.purpose, phase.note, '時刻未発表の日付は終日の予定です。最新条件は公式で再確認してください。', ...item.requirements].join('\n'))}`, `URL:${phase.url || item.url}`, 'END:VEVENT');
+  }
+  lines.push('END:VCALENDAR');
+  return lines.map((line) => {
+    const parts = []; let chunk = '';
+    for (const char of line) { if (new TextEncoder().encode(chunk + char).length > 70) { parts.push(chunk); chunk = ' '; } chunk += char; }
+    parts.push(chunk); return parts.join('\r\n');
+  }).join('\r\n') + '\r\n';
+}
+
+function downloadCalendar(item, phase) {
+  const url = URL.createObjectURL(new Blob([watchCalendar(item, phase)], { type: 'text/calendar;charset=utf-8' }));
+  const anchor = el('a', { href: url, download: `chiikawa-${item.id}-${phase.id}.ics` });
+  document.body.append(anchor); anchor.click(); anchor.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function watchCard(item) {
+  const phases = state.watchKind === 'すべて' ? item.phases : item.phases.filter((p) => p.kind === state.watchKind);
+  return el('article', { className: 'watch-card panel' },
+    el('div', { className: 'article-meta' }, pill(item.seller), el('span', {}, item.venue)),
+    el('h2', {}, link(item.url, item.title)), el('p', { className: 'article-summary' }, item.summary),
+    el('div', { className: 'watch-phases' }, ...phases.map((p) => el('section', { className: `watch-phase ${watchEnded(p) ? 'ended-phase' : ''}` },
+      el('div', { className: 'watch-phase-heading' }, el('h3', {}, p.label), pill(watchStatus(p), watchEnded(p) ? 'unavailable' : p.kind === '抽選' ? 'partial' : 'checked')),
+      el('p', { className: 'watch-kind' }, `${p.kind} ／ ${p.purpose}`),
+      el('dl', { className: 'watch-dates' }, el('dt', {}, p.kind === '当落発表' ? '発表' : '開始'), el('dd', {}, watchTime(p, 'start')), el('dt', {}, p.kind === '開催' ? '終了' : '締切'), el('dd', {}, watchTime(p, 'end'))),
+      p.note && el('p', { className: 'fine-print' }, p.note),
+      el('div', { className: 'watch-phase-actions' }, link(p.url || item.url, '公式の受付案内 ↗', 'source-link'), watchPoints({ ...item, phases: [p] }).length > 0 && el('button', { className: 'text-button', type: 'button', onclick: () => downloadCalendar(item, p) }, '予定を保存 .ics'))))),
+    item.requirements.length > 0 && el('details', { className: 'watch-requirements' }, el('summary', {}, '申込前に確認する条件'), el('ul', {}, ...item.requirements.map((s) => el('li', {}, s)))),
+    item.notes.length > 0 && el('p', { className: 'fine-print watch-notes' }, item.notes.join(' ')),
+    el('div', { className: 'article-bottom' }, el('span', {}, `確認 ${item.checked_at.slice(0, 16).replace('T', ' ')}`), ...item.sources.map((s) => link(s.url, s.label + ' ↗'))));
+}
+
+function renderWatchItems() {
+  const items = state.data.chiikawa.items.filter((item) => item.phases.some((p) => (state.watchKind === 'すべて' || p.kind === state.watchKind) && (state.watchFinished || !watchEnded(p))));
+  const future = (item) => Math.min(Infinity, ...watchPoints(item).map((p) => p.when));
+  items.sort((a, b) => future(a) - future(b) || a.title.localeCompare(b.title, 'ja'));
+  $('#watch-list').replaceChildren(...(items.length ? items.map(watchCard) : [el('p', { className: 'empty-state' }, 'この条件に合う案件はありません。確認待ちの情報は下に表示しています。')]));
+  $('#watch-count').textContent = `${items.length}件`;
+  for (const button of document.querySelectorAll('.watch-filter')) {
+    const active = button.dataset.kind === state.watchKind; button.classList.toggle('selected', active); button.setAttribute('aria-pressed', String(active));
+  }
+}
+
+function chiikawaView() {
+  const data = state.data.chiikawa;
+  if (!data) return el('p', { className: 'empty-state' }, 'ちいかわの情報は、次の収集後に表示します。');
+  const now = new Date(), tomorrow = jstDay(new Date(now.getTime() + 86400000));
+  const soon = data.items.flatMap((item) => watchPoints(item, now)).filter((p) => p.value.includes('T') ? p.when - now.getTime() <= 86400000 : p.value <= tomorrow).sort((a, b) => a.when - b.when);
+  return el('div', { className: 'watch-content' },
+    el('p', { className: 'snapshot-note' }, `最終確認 ${data.as_of.slice(0, 16).replace('T', ' ')}（日本時間） · 全国対象 · 毎朝8時に収集`),
+    (now.getTime() - new Date(data.as_of).getTime() > 30 * 3600000) && el('p', { className: 'watch-stale' }, '前回確認から時間が経っています。開始時刻・受付状況は公式ページで再確認してください。'),
+    el('section', { className: 'watch-upcoming panel' }, sectionTitle('DON’T MISS', 'まもなくの開始・締切', pill('24時間以内・明日まで')),
+      soon.length ? soon.map((p) => el('div', { className: 'watch-deadline' }, el('div', {}, el('strong', {}, `${p.label} ${watchTime(p.phase, p.side)}`), el('p', {}, `${p.item.title}｜${p.phase.label}`)), link(p.phase.url || p.item.url, '公式へ ↗'))) : el('p', { className: 'fine-print' }, '確認済みの情報には、直近の開始・締切はありません。未確認候補もご確認ください。')),
+    el('p', { className: 'fine-print watch-explanation' }, '入店券と商品購入、抽選と先着、通常販売と受注を分けて表示します。期間内でも在庫や空き枠があるとは限りません。予定の保存は任意です。'),
+    el('div', { className: 'news-toolbar' }, el('div', {}, el('span', { className: 'small-heading' }, '販売・イベント一覧'), el('span', { className: 'count', id: 'watch-count', role: 'status' })),
+      el('label', { className: 'watch-finished' }, el('input', { type: 'checkbox', checked: state.watchFinished, onchange: (e) => { state.watchFinished = e.target.checked; renderWatchItems(); } }), '終了分も表示')),
+    el('div', { className: 'filters' }, ...['すべて', ...new Set(data.items.flatMap((i) => i.phases.map((p) => p.kind)))].map((kind) => el('button', { type: 'button', className: 'filter watch-filter', 'data-kind': kind, onclick: () => { state.watchKind = kind; renderWatchItems(); } }, kind))),
+    el('div', { id: 'watch-list', className: 'watch-grid' }),
+    data.candidates.length > 0 && el('section', { className: 'panel watch-candidates' }, sectionTitle('NEEDS CONFIRMATION', '公式詳細の確認待ち'), ...data.candidates.map((c) => el('div', { className: 'watch-candidate' }, el('h3', {}, link(c.url, c.title)), el('p', { className: 'fine-print' }, c.reason)))),
+    el('section', { className: 'panel watch-sources' }, sectionTitle('SOURCE NOTES', '今回の確認範囲'), ...data.source_checks.map((s) => el('details', { className: 'source-detail' }, el('summary', {}, link(s.url, s.name), pill(sourceLabels[s.status], s.status)), el('p', { className: 'fine-print' }, s.note)))));
 }
 
 function articleCard(item, index) {
@@ -156,9 +260,10 @@ function historyView() {
 }
 
 function render() {
-  $('#app').replaceChildren(navigation(), headline(), state.tab === 'news' ? newsView() : state.tab === 'money' ? moneyView() : historyView(),
+  $('#app').replaceChildren(navigation(), headline(), state.tab === 'news' ? newsView() : state.tab === 'chiikawa' ? chiikawaView() : state.tab === 'money' ? moneyView() : historyView(),
     el('div', { className: 'app-end' }, el('span', {}, '手元の記録を、ひとつずつ。'), link('https://github.com/k0825/personal-ledger/blob/main/life/today.md', 'GitHubで確認 ↗')));
   if (state.tab === 'news') renderArticles();
+  if (state.tab === 'chiikawa' && state.data.chiikawa) renderWatchItems();
 }
 
 const fromBase64 = (value) => Uint8Array.from(atob(value), (c) => c.charCodeAt(0));
@@ -185,7 +290,7 @@ $('#unlock-form').addEventListener('submit', async (event) => {
     if (!response.ok) throw new Error('network');
     state.data = await decryptEnvelope(await response.json(), $('#passphrase').value);
     state.day = state.data.briefings[0].date;
-    state.tab = 'news'; state.search = ''; state.category = 'すべて';
+    state.tab = location.hash === '#chiikawa' ? 'chiikawa' : 'news'; state.search = ''; state.category = 'すべて';
     $('#passphrase').value = '';
     render();
     $('#gate').hidden = true; $('#app').hidden = false; $('#lock').hidden = false;
