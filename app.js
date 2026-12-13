@@ -1,7 +1,7 @@
 const $ = (selector) => document.querySelector(selector);
 const yen = (n) => new Intl.NumberFormat('ja-JP', { style: 'currency', currency: 'JPY', maximumFractionDigits: 0 }).format(n);
 const sourceLabels = { checked: '確認済み', partial: '一部確認', unavailable: '未取得' };
-const state = { data: null, tab: 'news', day: null, category: 'すべて', search: '', watchKind: 'すべて', watchFinished: false };
+const state = { data: null, tab: 'news', day: null, category: 'すべて', search: '', watchKind: 'すべて', watchFinished: false, newsLimit: 8, expandedNews: new Set(), expandedWatch: new Set() };
 let busy = false;
 
 function displayText(value) {
@@ -98,6 +98,21 @@ function watchPoints(item, now = new Date()) {
   return rows;
 }
 
+function nextWatchPoint(item, phases = item.phases) {
+  return watchPoints({ ...item, phases }).sort((a, b) => {
+    const rank = (point) => ['開催', '発送'].includes(point.phase.kind) ? 1 : 0;
+    return rank(a) - rank(b) || a.when - b.when;
+  })[0];
+}
+
+function shortWatchTime(point) {
+  const day = point.value.slice(0, 10);
+  const today = jstDay();
+  const tomorrow = jstDay(new Date(Date.now() + 86400000));
+  const label = day === today ? '今日' : day === tomorrow ? '明日' : dateLabel(day, !day.startsWith(today.slice(0, 4)));
+  return point.value.includes('T') ? `${label} ${Number(point.value.slice(11, 13))}時${point.value.slice(14, 16)}分` : `${label} 時刻未発表`;
+}
+
 export function watchCalendar(item, phase, now = new Date()) {
   const escape = (s) => displayText(s).replaceAll('\\', '\\\\').replaceAll('\n', '\\n').replaceAll(';', '\\;').replaceAll(',', '\\,');
   const utc = (s) => new Date(s).toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z');
@@ -127,32 +142,52 @@ function downloadCalendar(item, phase) {
 }
 
 function watchCard(item) {
-  const phases = state.watchKind === 'すべて' ? item.phases : item.phases.filter((p) => p.kind === state.watchKind);
-  const sources = [...new Map([{ url: item.url, label: '公式案内' }, ...item.sources].map((source) => [source.url, source])).values()];
-  return el('article', { className: 'watch-card panel' },
-    el('div', { className: 'article-meta' }, el('span', {}, item.seller), el('span', {}, item.venue)),
-    el('h2', {}, item.title), el('p', { className: 'article-summary' }, item.summary),
-    el('div', { className: 'watch-phases' }, ...phases.map((p) => {
-      const urgent = watchPoints({ ...item, phases: [p] }).filter((point) => point.value.includes('T') && point.when - Date.now() <= 86400000).sort((a, b) => a.when - b.when)[0];
-      const status = urgent ? (urgent.side === 'end' ? '締切間近' : p.kind === '当落発表' ? '発表間近' : '開始間近') : watchStatus(p);
-      return el('section', { className: `watch-phase ${watchEnded(p) ? 'ended-phase' : ''}` },
-        el('div', { className: 'watch-phase-heading' }, el('h3', {}, p.label), pill(status)),
-        el('p', { className: 'watch-kind' }, p.purpose),
-        el('dl', { className: 'watch-dates' }, el('dt', {}, p.kind === '当落発表' ? '発表' : '開始'), el('dd', {}, watchTime(p, 'start')),
-          p.kind !== '当落発表' && [el('dt', {}, p.kind === '開催' ? '終了' : '締切'), el('dd', {}, watchTime(p, 'end'))]),
-        p.note && el('p', { className: 'fine-print' }, p.note),
-        el('div', { className: 'watch-phase-actions' }, p.url && p.url !== item.url && link(p.url, '申込先', 'source-link'),
-          watchPoints({ ...item, phases: [p] }).length > 0 && el('button', { className: 'text-button', type: 'button', onclick: () => downloadCalendar(item, p) }, '予定を保存')));
+  const phases = state.watchKind === 'すべて' ? item.phases : item.phases.filter((phase) => phase.kind === state.watchKind);
+  const expanded = state.expandedWatch.has(item.id);
+  const next = nextWatchPoint(item, phases);
+  const contentId = `watch-detail-${item.id}`;
+  const intro = el('p', { className: 'article-preview watch-intro' }, item.summary);
+  const nextAction = next ? el('div', { className: 'watch-next', hidden: expanded },
+    el('span', {}, `${next.phase.label} ${next.label}`), el('strong', {}, shortWatchTime(next))) :
+    el('div', { className: 'watch-next', hidden: expanded }, pill(watchStatus(phases[0])));
+  const content = el('div', { id: contentId, className: 'watch-content-body', hidden: !expanded },
+    el('div', { className: 'watch-phases' }, ...phases.map((phase) => {
+      const urgent = watchPoints({ ...item, phases: [phase] }).filter((point) => point.value.includes('T') && point.when - Date.now() <= 86400000).sort((a, b) => a.when - b.when)[0];
+      const status = urgent ? (urgent.side === 'end' ? '締切間近' : phase.kind === '当落発表' ? '発表間近' : '開始間近') : watchStatus(phase);
+      return el('section', { className: `watch-phase ${watchEnded(phase) ? 'ended-phase' : ''}` },
+        el('div', { className: 'watch-phase-heading' }, el('h3', {}, phase.label), pill(status)),
+        el('p', { className: 'watch-kind' }, phase.purpose),
+        el('dl', { className: 'watch-dates' }, el('dt', {}, phase.kind === '当落発表' ? '発表' : '開始'), el('dd', {}, watchTime(phase, 'start')),
+          phase.kind !== '当落発表' && [el('dt', {}, phase.kind === '開催' ? '終了' : '締切'), el('dd', {}, watchTime(phase, 'end'))]),
+        phase.note && el('p', { className: 'fine-print' }, phase.note),
+        el('div', { className: 'watch-phase-actions' }, phase.url && phase.url !== item.url && link(phase.url, '申込先', 'source-link'),
+          watchPoints({ ...item, phases: [phase] }).length > 0 && el('button', { className: 'text-button', type: 'button', onclick: () => downloadCalendar(item, phase) }, '予定を保存')));
     })),
-    item.requirements.length > 0 && el('details', { className: 'watch-requirements' }, el('summary', {}, '申込条件'), el('ul', {}, ...item.requirements.map((text) => el('li', {}, text)))),
+    item.requirements.length > 0 && el('div', { className: 'watch-requirements' }, el('h3', {}, '申込条件'), el('ul', {}, ...item.requirements.map((text) => el('li', {}, text)))),
     item.notes.length > 0 && el('p', { className: 'fine-print watch-notes' }, item.notes.join(' ')),
-    el('div', { className: 'article-bottom' }, item.checked_at !== state.data.chiikawa.as_of && el('span', {}, `確認 ${dateTime(item.checked_at)}`), ...sources.map((source) => link(source.url, source.label))));
+    item.checked_at !== state.data.chiikawa.as_of && el('p', { className: 'fine-print' }, `確認 ${dateTime(item.checked_at)}`),
+    ...item.sources.filter((source) => source.url !== item.url).map((source) => link(source.url, source.label)));
+  const toggle = el('button', { type: 'button', className: 'reading-toggle', 'aria-expanded': String(expanded), 'aria-controls': contentId }, expanded ? '閉じる' : '詳細');
+  const card = el('article', { className: `watch-card panel ${expanded ? 'expanded' : ''}` },
+    el('div', { className: 'article-meta' }, el('span', {}, item.seller), el('span', {}, item.venue)),
+    el('h2', {}, item.title), intro, nextAction,
+    el('div', { className: 'article-actions' }, toggle, link(item.url, '公式案内', 'source-link')), content);
+  toggle.addEventListener('click', () => {
+    const open = toggle.getAttribute('aria-expanded') !== 'true';
+    if (open) state.expandedWatch.add(item.id); else state.expandedWatch.delete(item.id);
+    toggle.setAttribute('aria-expanded', String(open)); toggle.textContent = open ? '閉じる' : '詳細';
+    content.hidden = !open; nextAction.hidden = open; card.classList.toggle('expanded', open);
+  });
+  return card;
 }
 
 function renderWatchItems() {
   const items = state.data.chiikawa.items.filter((item) => item.phases.some((p) => (state.watchKind === 'すべて' || p.kind === state.watchKind) && (state.watchFinished || !watchEnded(p))));
-  const future = (item) => Math.min(Infinity, ...watchPoints(item).map((p) => p.when));
-  items.sort((a, b) => future(a) - future(b) || a.title.localeCompare(b.title, 'ja'));
+  const priority = (item) => {
+    const next = nextWatchPoint(item);
+    return { rank: next && !['開催', '発送'].includes(next.phase.kind) ? 0 : 1, when: next?.when ?? Infinity };
+  };
+  items.sort((a, b) => priority(a).rank - priority(b).rank || priority(a).when - priority(b).when || a.title.localeCompare(b.title, 'ja'));
   $('#watch-list').replaceChildren(...(items.length ? items.map(watchCard) : [el('p', { className: 'empty-state' }, 'この条件に合う案件はありません。確認待ちの情報は下に表示しています。')]));
   $('#watch-count').textContent = `${items.length}件`;
   for (const button of document.querySelectorAll('.watch-filter')) {
@@ -180,30 +215,42 @@ function chiikawaView() {
 function categoryLabel(value) {
   return { 'AI・開発': 'AI開発', 'クラウド・開発基盤': '開発基盤', 'セキュリティ・障害': 'セキュリティ', '家計・制度': '家計と制度' }[value] || value;
 }
-function articleCard(item) {
-  const card = el('article', { className: 'news-card' },
-    el('div', { className: 'article-body' },
-      el('div', { className: 'article-meta' }, pill(categoryLabel(item.category)), el('span', {}, `${item.date_label || '発表'} ${dateLabel(item.published, true)}`)),
-      el('h2', {}, item.title), el('p', { className: 'article-summary' }, item.summary)));
-  const body = card.lastElementChild;
-  if (item.relevance || item.action || item.older_reason) body.append(el('details', { className: 'article-details' },
-    el('summary', {}, '補足'), item.relevance && el('p', {}, item.relevance), item.action && el('p', {}, item.action), item.older_reason && el('p', {}, item.older_reason)));
-  body.append(el('div', { className: 'article-bottom' }, el('span', {}, item.publisher), link(item.url, '原文', 'source-link')));
+function articleCard(item, index) {
+  const key = `${currentNews().date}/${item.url}`;
+  const expanded = state.expandedNews.has(key);
+  const contentId = `news-detail-${index}`;
+  const preview = el('p', { className: 'article-preview', hidden: expanded }, item.summary);
+  const content = el('div', { id: contentId, className: 'article-content', hidden: !expanded }, el('p', { className: 'article-summary' }, item.summary));
+  if (item.relevance || item.action || item.older_reason) content.append(el('div', { className: 'article-notes' },
+    item.relevance && el('p', {}, item.relevance), item.action && el('p', {}, item.action), item.older_reason && el('p', {}, item.older_reason)));
   const discussions = item.discoveries?.filter((source) => source.url !== item.url) || [];
-  if (discussions.length) body.append(el('div', { className: 'discovery-links' }, el('span', {}, '関連情報'), ...discussions.map((source) => link(source.url, `${source.source}${source.access === 'search_only' ? ' 検索結果' : ''}`))));
+  if (discussions.length) content.append(el('div', { className: 'discovery-links' }, el('span', {}, '関連情報'), ...discussions.map((source) => link(source.url, `${source.source}${source.access === 'search_only' ? ' 検索結果' : ''}`))));
+  const toggle = el('button', { type: 'button', className: 'reading-toggle', 'aria-expanded': String(expanded), 'aria-controls': contentId }, expanded ? '閉じる' : '詳細');
+  const card = el('article', { className: `news-card ${expanded ? 'expanded' : ''}` },
+    el('div', { className: 'article-meta' }, el('span', { className: 'article-category' }, categoryLabel(item.category)), el('span', {}, `${item.date_label || '発表'} ${dateLabel(item.published)}`)),
+    el('h2', {}, item.title), preview,
+    el('div', { className: 'article-actions' }, el('span', { className: 'article-publisher' }, item.publisher), toggle, link(item.url, '原文', 'source-link')), content);
+  toggle.addEventListener('click', () => {
+    const open = toggle.getAttribute('aria-expanded') !== 'true';
+    if (open) state.expandedNews.add(key); else state.expandedNews.delete(key);
+    toggle.setAttribute('aria-expanded', String(open)); toggle.textContent = open ? '閉じる' : '詳細';
+    content.hidden = !open; preview.hidden = open; card.classList.toggle('expanded', open);
+  });
   return card;
 }
 
 function renderArticles() {
-  const news = currentNews();
   const query = state.search.toLocaleLowerCase('ja');
-  const items = news.items.filter((item) => (state.category === 'すべて' || item.category === state.category) && `${item.title} ${item.summary} ${item.publisher}`.toLocaleLowerCase('ja').includes(query));
+  const items = currentNews().items.filter((item) => (state.category === 'すべて' || item.category === state.category) && `${item.title} ${item.summary} ${item.publisher}`.toLocaleLowerCase('ja').includes(query));
+  const visible = items.slice(0, state.newsLimit);
   $('#result-count').textContent = `${items.length}件`;
-  $('#news-list').replaceChildren(...(items.length ? items.map(articleCard) : [el('p', { className: 'empty-state' }, '該当する記事はありません。条件を変えてみてください。')]));
-  for (const button of document.querySelectorAll('.filter')) {
+  $('#news-list').replaceChildren(...(visible.length ? visible.map(articleCard) : [el('p', { className: 'empty-state' }, '該当する記事はありません。')]));
+  const remaining = items.length - visible.length;
+  $('#load-more').hidden = remaining === 0;
+  $('#load-more').textContent = `残り${remaining}件を表示`;
+  for (const button of document.querySelectorAll('.filter[data-category]')) {
     const active = button.dataset.category === state.category;
-    button.classList.toggle('selected', active);
-    button.setAttribute('aria-pressed', String(active));
+    button.classList.toggle('selected', active); button.setAttribute('aria-pressed', String(active));
   }
 }
 
@@ -218,12 +265,12 @@ function coverageCard(news) {
 function newsView() {
   const news = currentNews();
   const categories = ['すべて', ...new Set(news.items.map((item) => item.category))];
-  const search = el('input', { id: 'news-search', type: 'search', placeholder: '記事を検索', 'aria-label': '記事を検索', autocomplete: 'off', oninput: (event) => { state.search = event.target.value; renderArticles(); } });
+  const search = el('input', { id: 'news-search', type: 'search', placeholder: '記事を検索', 'aria-label': '記事を検索', autocomplete: 'off', oninput: (event) => { state.search = event.target.value; state.newsLimit = 8; renderArticles(); } });
   search.value = state.search;
   return el('section', { className: 'news-column', 'aria-label': '記事一覧' },
     el('div', { className: 'news-toolbar' }, el('span', { id: 'result-count', className: 'count', role: 'status' }), search),
-    el('div', { className: 'filters', 'aria-label': '分類' }, ...categories.map((name) => el('button', { type: 'button', className: 'filter', 'data-category': name, onclick: () => { state.category = name; renderArticles(); } }, categoryLabel(name)))),
-    el('div', { id: 'news-list', className: 'news-list' }), coverageCard(news));
+    el('div', { className: 'filters', 'aria-label': '分類' }, ...categories.map((name) => el('button', { type: 'button', className: 'filter', 'data-category': name, onclick: () => { state.category = name; state.newsLimit = 8; renderArticles(); } }, categoryLabel(name)))),
+    el('div', { id: 'news-list', className: 'news-list' }), el('button', { id: 'load-more', className: 'secondary-button load-more', type: 'button', onclick: () => { state.newsLimit += 8; renderArticles(); } }), coverageCard(news));
 }
 
 function moneyView() {
@@ -260,7 +307,7 @@ function moneyView() {
 function historyView() {
   return el('section', { className: 'archive-grid', 'aria-label': '収集日の一覧' }, ...state.data.briefings.map((news) =>
     el('article', { className: 'archive-card' }, el('h2', {}, dateLabel(news.date, true)), el('p', {}, `${news.items.length}件`),
-      el('button', { type: 'button', className: 'secondary-button', onclick: () => { state.day = news.date; state.category = 'すべて'; state.search = ''; changeTab('news'); } }, '記事を表示'))));
+      el('button', { type: 'button', className: 'secondary-button', onclick: () => { state.day = news.date; state.category = 'すべて'; state.search = ''; state.newsLimit = 8; changeTab('news'); } }, '記事を表示'))));
 }
 
 function render() {
@@ -307,7 +354,7 @@ $('#unlock-form').addEventListener('submit', async (event) => {
 });
 
 $('#lock').addEventListener('click', () => {
-  state.data = null; state.day = null; state.search = ''; state.category = 'すべて';
+  state.data = null; state.day = null; state.search = ''; state.category = 'すべて'; state.newsLimit = 8; state.expandedNews.clear(); state.expandedWatch.clear();
   $('#app').replaceChildren(); $('#app').hidden = true; $('#lock').hidden = true; $('#gate').hidden = false;
   $('#gate-status').textContent = '';
   $('#passphrase').value = ''; $('#passphrase').focus();
