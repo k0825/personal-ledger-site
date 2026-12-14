@@ -243,12 +243,15 @@ function articleCard(item, index) {
 function renderArticles() {
   const query = state.search.toLocaleLowerCase('ja');
   const items = currentNews().items.filter((item) => (state.category === 'すべて' || item.category === state.category) && `${item.title} ${item.summary} ${item.publisher}`.toLocaleLowerCase('ja').includes(query));
-  const visible = items.slice(0, state.newsLimit);
-  $('#result-count').textContent = `${items.length}件`;
+  const picks = currentNews().featured_count;
+  const firstPage = picks && !query && state.category === 'すべて' && state.newsLimit === 8;
+  const visible = items.slice(0, firstPage ? picks : state.newsLimit);
+  $('#result-count').textContent = firstPage ? `全${items.length}件のうち おすすめ${picks}件` : `${items.length}件`;
   $('#news-list').replaceChildren(...(visible.length ? visible.map(articleCard) : [el('p', { className: 'empty-state' }, '該当する記事はありません。')]));
   const remaining = items.length - visible.length;
   $('#load-more').hidden = remaining === 0;
-  $('#load-more').textContent = `残り${remaining}件を表示`;
+  $('#load-more').textContent = `次の${Math.min(remaining, 8)}件を表示`;
+  $('#load-more').onclick = () => { state.newsLimit = visible.length + 8; renderArticles(); };
   for (const button of document.querySelectorAll('.filter[data-category]')) {
     const active = button.dataset.category === state.category;
     button.classList.toggle('selected', active); button.setAttribute('aria-pressed', String(active));
@@ -271,7 +274,7 @@ function newsView() {
   return el('section', { className: 'news-column', 'aria-label': '記事一覧' },
     el('div', { className: 'news-toolbar' }, el('span', { id: 'result-count', className: 'count', role: 'status' }), search),
     el('div', { className: 'filters', 'aria-label': '分類' }, ...categories.map((name) => el('button', { type: 'button', className: 'filter', 'data-category': name, onclick: () => { state.category = name; state.newsLimit = 8; renderArticles(); } }, categoryLabel(name)))),
-    el('div', { id: 'news-list', className: 'news-list' }), el('button', { id: 'load-more', className: 'secondary-button load-more', type: 'button', onclick: () => { state.newsLimit += 8; renderArticles(); } }), coverageCard(news));
+    el('div', { id: 'news-list', className: 'news-list' }), el('button', { id: 'load-more', className: 'secondary-button load-more', type: 'button' }), coverageCard(news));
 }
 
 function moneyView() {
