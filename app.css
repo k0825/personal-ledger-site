@@ -287,6 +287,44 @@ html:has(#reading-dialog[open]) { overflow: hidden; overscroll-behavior: none; }
 .watch-next>span { display: block; color: var(--secondary); font-size: 12px; }
 .watch-next>strong { display: block; margin-top: 8px; font-size: 16px; line-height: 1.6; font-weight: 700; }
 .watch-card .article-actions { margin-top: 0; }
+.schedule-hide, .hidden-schedules {
+  border: 0;
+  background: none;
+  color: var(--secondary);
+  font-size: 13px;
+  min-width: 48px;
+  padding: 8px;
+  border-radius: 24px;
+}
+.schedule-hide { margin-left: auto; flex-shrink: 0; }
+.hidden-schedules { margin: -8px 0; padding-inline: 12px; text-decoration: underline; text-underline-offset: 4px; }
+.schedule-hide:hover, .hidden-schedules:hover { background: var(--selected); color: var(--text); }
+.candidate-heading, .hidden-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.hidden-row { padding: 16px 0; border-bottom: 1px solid var(--border); }
+.hidden-row:last-child { border: 0; padding-bottom: 0; }
+.hidden-row .fine-print { margin-top: 4px; }
+.hidden-row button { flex-shrink: 0; }
+.detail-toolbar h2 { font-size: 18px; }
+#schedule-message {
+  position: fixed;
+  z-index: 15;
+  bottom: 24px;
+  inset-inline: 0;
+  width: min(400px, 100% - 32px);
+  margin-inline: auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 56px;
+  padding: 4px 16px;
+  border-radius: 12px;
+  background: #292929;
+  color: #fff;
+  font-size: 14px;
+}
+#schedule-message button { flex-shrink: 0; padding: 8px; border: 0; background: none; color: inherit; font-weight: 700; }
+#schedule-message button:focus-visible { outline-color: #fff; }
 .todo-content { max-width: 920px; margin: 0 auto; }
 .todo-links { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 20px; font-size: 14px; }
 .todo-links .source-link, .watch-phase-actions .source-link { font-weight: 700; text-underline-offset: 4px; }
@@ -326,6 +364,9 @@ html:has(#reading-dialog[open]) { overflow: hidden; overscroll-behavior: none; }
   .nav-item { font-size: 13px; padding-inline: 3px; }
   .todo-row { grid-template-columns: 1fr; gap: 8px; padding-bottom: 8px; }
   .todo-row .todo-links { gap: 24px; }
+  .todo-row .todo-links:has(.schedule-hide) { gap: 12px; }
+  .watch-phase-actions { column-gap: 12px; }
+  #schedule-message { bottom: calc(76px + env(safe-area-inset-bottom, 0px)); }
   .todo-content > .todo-links { justify-content: space-between; gap: 0 16px; }
   .todo-content > .todo-links .secondary-button { flex-basis: 100%; }
   .todo-content > .todo-links .source-link { min-width: 48px; justify-content: center; }

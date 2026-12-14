@@ -1,10 +1,11 @@
 import { decryptEnvelope, importPassphrase, savedKey, sealPassphrase, unsealPassphrase } from './unlock.js';
 import { agenda, eligible, issueLinks, issueForPhase, issueForNotice, todoDate } from './todos.js';
+import { scheduleId, scheduleVisibility } from './visibility.js';
 
 const $ = (selector) => document.querySelector(selector);
 const yen = (n) => new Intl.NumberFormat('ja-JP', { style: 'currency', currency: 'JPY', maximumFractionDigits: 0 }).format(n);
 const sourceLabels = { checked: '確認済み', partial: '一部確認', unavailable: '未取得' };
-const state = { data: null, tab: 'news', day: null, category: 'すべて', search: '', watchKind: 'すべて', watchFinished: false, newsLimit: 8 };
+const state = { data: null, visibility: null, tab: 'news', day: null, category: 'すべて', search: '', watchKind: 'すべて', watchFinished: false, newsLimit: 8 };
 
 function displayText(value) {
   return String(value).replaceAll('辿', 'たど').replaceAll('同梱', 'まとめて配送');
@@ -51,6 +52,7 @@ function sectionTitle(title, side) {
   return el('div', { className: 'section-heading' }, el('h2', {}, title), side);
 }
 function changeTab(tab) {
+  clearMessage();
   state.tab = tab;
   window.history.replaceState(null, '', ['chiikawa', 'todo'].includes(tab) ? '#' + tab : location.pathname);
   render();
@@ -68,6 +70,7 @@ function navigation() {
 function headline() {
   const title = { news: 'ニュース', chiikawa: 'ちいかわ', todo: 'ToDo', money: '家計', history: '履歴' }[state.tab];
   return el('section', { className: 'page-intro' }, el('h1', { id: 'page-title', tabindex: '-1' }, title),
+    isScheduleTab() && hiddenButton(),
     state.tab === 'news' && el('span', { className: 'page-date' }, dateLabel(currentNews().date, true)));
 }
 
@@ -153,9 +156,99 @@ function phaseLink(item, phase) {
   return link(url, 'ToDoを作る', 'source-link');
 }
 
+const scheduleMessage = $('#schedule-message');
+let messageTimer;
+
+function clearMessage() {
+  clearTimeout(messageTimer);
+  scheduleMessage.hidden = true;
+  scheduleMessage.replaceChildren();
+}
+
+function message(text, undo) {
+  clearMessage();
+  scheduleMessage.replaceChildren(el('span', {}, text));
+  if (undo) scheduleMessage.append(el('button', { type: 'button', onclick: undo }, '元に戻す'));
+  scheduleMessage.hidden = false;
+  messageTimer = setTimeout(clearMessage, 7000);
+}
+
+function isScheduleTab() {
+  return state.tab === 'chiikawa' || state.tab === 'todo';
+}
+
+function refreshSchedule() {
+  const left = $('.filters')?.scrollLeft;
+  const top = window.scrollY;
+  render();
+  if (left != null && $('.filters')) $('.filters').scrollLeft = left;
+  window.scrollTo({ top, behavior: 'instant' });
+}
+
+function hideButton(item, phase) {
+  const id = scheduleId(item, phase);
+  const all = !phase && item.phases?.length > 1;
+  return el('button', {
+    type: 'button', className: 'schedule-hide', title: all ? 'この企画の全日程を非表示' : 'この予定を非表示',
+    onclick: () => {
+      closeDetail();
+      const saved = state.visibility.set(id, true);
+      refreshSchedule();
+      message(saved ? (all ? '全日程を非表示にしました' : '予定を非表示にしました') : 'この画面でのみ非表示にしました', () => {
+        const restored = state.visibility.set(id, false);
+        clearMessage();
+        refreshSchedule();
+        if (!restored) message('表示の変更を保存できませんでした');
+      });
+    }
+  }, '非表示');
+}
+
+function hiddenButton() {
+  const count = state.visibility?.hiddenRows().length;
+  if (!count) return null;
+  return el('button', { type: 'button', className: 'hidden-schedules', 'aria-haspopup': 'dialog',
+    'aria-controls': 'reading-dialog', onclick: event => {
+      const heading = el('h2', { id: 'detail-title' }, '非表示の予定');
+      const list = el('div', { className: 'hidden-list' });
+      const body = el('div', { className: 'detail-body', tabindex: '0' },
+        el('p', { className: 'fine-print' }, 'このブラウザのちいかわとToDoに反映されます。GitHubのチェックリストは変わりません。'), list);
+      const update = () => {
+        const rows = state.visibility.hiddenRows();
+        list.replaceChildren(...rows.map(({ item, phase, id }, index) => {
+          const info = [item.venue, phase?.label || (item.phases?.length > 1 ? '全日程' : '')].filter(Boolean);
+          const restore = el('button', { type: 'button', className: 'reading-toggle', onclick: () => {
+            const saved = state.visibility.set(id, false);
+            refreshSchedule();
+            update();
+            const buttons = list.querySelectorAll('button');
+            if (buttons.length) {
+              buttons[Math.min(index, buttons.length - 1)].focus({ preventScroll: true });
+            } else {
+              closeDetail();
+              $('#page-title').focus({ preventScroll: true });
+            }
+            if (!saved) message('表示の変更を保存できませんでした');
+          } }, '表示に戻す');
+          return el('div', { className: 'hidden-row' },
+            el('div', {}, el('h3', {}, item.title), info.length > 0 && el('p', { className: 'fine-print' }, info.join('　'))), restore);
+        }));
+      };
+      update();
+      openDialog(event.currentTarget, heading, body);
+    } }, '非表示の予定 ' + count + '件');
+}
+
+window.addEventListener('storage', event => {
+  if (!state.visibility?.sync(event) || !isScheduleTab()) return;
+  clearMessage();
+  closeDetail();
+  refreshSchedule();
+});
+
 function todoView() {
   const links = todoLinks();
-  const data = state.data.chiikawa;
+  const data = state.visibility?.visible();
   const rows = agenda(data?.items || []);
   const groups = [];
   let day;
@@ -168,7 +261,8 @@ function todoView() {
     groups.push(el('article', { className: 'todo-row' },
       el('div', {}, el('p', { className: 'todo-when' }, row.time + ' ' + row.label + extra),
         el('h3', {}, row.heading), el('p', { className: 'fine-print' }, row.item.summary)),
-      el('div', { className: 'todo-links' }, link(row.source, '公式案内', 'source-link'), phaseLink(row.item, row.phase))));
+      el('div', { className: 'todo-links' }, link(row.source, '公式案内', 'source-link'), phaseLink(row.item, row.phase),
+        hideButton(row.item, row.phase))));
   }
   return el('section', { className: 'todo-content' },
     el('div', { className: 'todo-links' }, link(links.board, 'チェックリストを開く', 'secondary-button'),
@@ -176,7 +270,7 @@ function todoView() {
       link(links.create, '手続きを追加', 'source-link')),
     el('p', { className: 'fine-print' }, 'チェックと完了はGitHubで記録します。個別のToDoは作成画面で登録してください。'),
     data && el('p', { className: 'fine-print' }, '申込候補の最終確認 ' + dateTime(data.as_of)),
-    groups.length ? groups : el('p', { className: 'empty-state' }, '今日と明日の申込候補はありません。'),
+    groups.length ? groups : el('p', { className: 'empty-state' }, '今日と明日に表示する予定はありません。'),
     el('button', { className: 'text-button', type: 'button', onclick: () => changeTab('chiikawa') }, 'ほかの日の予定を見る'));
 }
 
@@ -199,19 +293,20 @@ detailDialog.addEventListener('cancel', event => {
   closeDetail();
 });
 
+function openDialog(trigger, left, body) {
+  clearMessage();
+  // Return focus to the trigger on dismissal, including browsers that do not focus tapped buttons.
+  trigger.focus({ preventScroll: true });
+  const close = el('button', { type: 'button', className: 'reading-toggle', autofocus: true, onclick: closeDetail }, '閉じる');
+  detailDialog.replaceChildren(el('div', { className: 'detail-toolbar' }, left, close), body);
+  detailDialog.showModal();
+}
+
 function detailButton(item, sourceLabel, renderContent) {
   return el('button', {
     type: 'button', className: 'reading-toggle', 'aria-haspopup': 'dialog', 'aria-controls': 'reading-dialog',
-    onclick: event => {
-      // Let native dialog focus restoration work even when a pointer click did not focus the button.
-      event.currentTarget.focus({ preventScroll: true });
-      const close = el('button', { type: 'button', className: 'reading-toggle', autofocus: true, onclick: closeDetail }, '閉じる');
-      const body = el('div', { className: 'detail-body', tabindex: '0' },
-        el('h2', { id: 'detail-title' }, item.title), renderContent());
-      detailDialog.replaceChildren(
-        el('div', { className: 'detail-toolbar' }, link(item.url, sourceLabel, 'source-link'), close), body);
-      detailDialog.showModal();
-    }
+    onclick: event => openDialog(event.currentTarget, link(item.url, sourceLabel, 'source-link'),
+      el('div', { className: 'detail-body', tabindex: '0' }, el('h2', { id: 'detail-title' }, item.title), renderContent()))
   }, '詳細');
 }
 
@@ -224,7 +319,7 @@ function watchCard(item) {
   return el('article', { className: 'watch-card panel' },
     watchMeta(item), el('h2', {}, item.title), el('p', { className: 'article-preview' }, item.summary), nextAction,
     el('div', { className: 'article-actions' },
-      detailButton(item, '公式案内を開く', () => watchDetails(item, phases)), link(item.url, '公式案内', 'source-link')));
+      detailButton(item, '公式案内を開く', () => watchDetails(item, phases)), link(item.url, '公式案内', 'source-link'), hideButton(item)));
 }
 
 function watchMeta(item) {
@@ -244,7 +339,8 @@ function watchDetails(item, phases) {
         phase.note && el('p', { className: 'fine-print' }, phase.note),
         el('div', { className: 'watch-phase-actions' }, phase.url && phase.url !== item.url && link(phase.url, '申込先', 'source-link'),
           phaseLink(item, phase),
-          watchPoints({ ...item, phases: [phase] }).length > 0 && el('button', { className: 'text-button', type: 'button', onclick: () => downloadCalendar(item, phase) }, '予定を保存')));
+          watchPoints({ ...item, phases: [phase] }).length > 0 && el('button', { className: 'text-button', type: 'button', onclick: () => downloadCalendar(item, phase) }, '予定を保存'),
+          hideButton(item, phase)));
     })),
     item.requirements.length > 0 && el('div', { className: 'watch-requirements' }, el('h3', {}, '申込条件'), el('ul', {}, ...item.requirements.map((text) => el('li', {}, text)))),
     item.notes.length > 0 && el('p', { className: 'fine-print watch-notes' }, item.notes.join(' ')),
@@ -254,13 +350,13 @@ function watchDetails(item, phases) {
 }
 
 function renderWatchItems() {
-  const items = state.data.chiikawa.items.filter((item) => item.phases.some((p) => (state.watchKind === 'すべて' || p.kind === state.watchKind) && (state.watchFinished || !watchEnded(p))));
+  const items = state.visibility.visible().items.filter((item) => item.phases.some((p) => (state.watchKind === 'すべて' || p.kind === state.watchKind) && (state.watchFinished || !watchEnded(p))));
   const priority = (item) => {
     const next = nextWatchPoint(item);
     return { rank: next && !['開催', '発送'].includes(next.phase.kind) ? 0 : 1, when: next?.when ?? Infinity };
   };
   items.sort((a, b) => priority(a).rank - priority(b).rank || priority(a).when - priority(b).when || a.title.localeCompare(b.title, 'ja'));
-  $('#watch-list').replaceChildren(...(items.length ? items.map(watchCard) : [el('p', { className: 'empty-state' }, 'この条件に合う案件はありません。確認待ちの情報は下に表示しています。')]));
+  $('#watch-list').replaceChildren(...(items.length ? items.map(watchCard) : [el('p', { className: 'empty-state' }, 'この条件で表示する予定はありません。')]));
   $('#watch-count').textContent = `${items.length}件`;
   for (const button of document.querySelectorAll('.watch-filter')) {
     const active = button.dataset.kind === state.watchKind; button.classList.toggle('selected', active); button.setAttribute('aria-pressed', String(active));
@@ -268,7 +364,7 @@ function renderWatchItems() {
 }
 
 function chiikawaView() {
-  const data = state.data.chiikawa;
+  const data = state.visibility?.visible();
   if (!data) return el('p', { className: 'empty-state' }, '収集結果はまだありません。');
   const now = new Date();
   return el('div', { className: 'watch-content' },
@@ -276,9 +372,12 @@ function chiikawaView() {
     (now - new Date(data.as_of) > 30 * 3600000) && el('p', { className: 'watch-stale' }, '前回の確認から30時間以上経過しています。受付状況は公式ページで確認してください。'),
     el('div', { className: 'news-toolbar' }, el('span', { className: 'count', id: 'watch-count', role: 'status' }),
       el('label', { className: 'watch-finished' }, el('input', { type: 'checkbox', checked: state.watchFinished, onchange: (event) => { state.watchFinished = event.target.checked; renderWatchItems(); } }), '終了した案件も表示')),
-    el('div', { className: 'filters' }, ...['すべて', ...new Set(data.items.flatMap((item) => item.phases.map((phase) => phase.kind)))].map((kind) => el('button', { type: 'button', className: 'filter watch-filter', 'data-kind': kind, onclick: () => { state.watchKind = kind; renderWatchItems(); } }, kind))),
+    el('div', { className: 'filters' }, ...['すべて', ...new Set(state.data.chiikawa.items.flatMap((item) => item.phases.map((phase) => phase.kind)))].map((kind) => el('button', { type: 'button', className: 'filter watch-filter', 'data-kind': kind, onclick: () => { state.watchKind = kind; renderWatchItems(); } }, kind))),
     el('div', { id: 'watch-list', className: 'watch-grid' }),
-    data.candidates.length > 0 && el('section', { className: 'panel watch-candidates' }, sectionTitle('確認待ち'), ...data.candidates.map((candidate) => el('div', { className: 'watch-candidate' }, el('h3', {}, link(candidate.url, candidate.title)), el('p', { className: 'fine-print' }, candidate.reason)))),
+    data.candidates.length > 0 && el('section', { className: 'panel watch-candidates' }, sectionTitle('確認待ち'),
+      ...data.candidates.map(candidate => el('div', { className: 'watch-candidate' },
+        el('div', { className: 'candidate-heading' }, el('h3', {}, link(candidate.url, candidate.title)), hideButton(candidate)),
+        el('p', { className: 'fine-print' }, candidate.reason)))),
     el('details', { className: 'panel watch-sources' }, el('summary', {}, '収集範囲'),
       el('p', { className: 'fine-print' }, '残枠や在庫は公式ページで確認してください。'),
       ...data.source_checks.map((source) => el('details', { className: 'source-detail' }, el('summary', {}, link(source.url, source.name), pill(sourceLabels[source.status])), el('p', { className: 'fine-print' }, source.note)))));
@@ -409,6 +508,8 @@ let hasSavedKey = false;
 function showGate() {
   generation++;
   closeDetail();
+  clearMessage();
+  state.visibility = null;
   state.data = null; state.day = null; state.search = ''; state.category = 'すべて'; state.newsLimit = 8;
   state.watchKind = 'すべて'; state.watchFinished = false;
   $('#app').replaceChildren(); $('#app').hidden = true; lockButton.hidden = true; $('#gate').hidden = false;
@@ -493,9 +594,9 @@ async function unlock(automatic) {
     }
     if (attempt !== generation) return;
 
-    let data;
+    let data, material;
     try {
-      const material = automatic ? await unsealPassphrase(record) : await importPassphrase(bytes);
+      material = automatic ? await unsealPassphrase(record) : await importPassphrase(bytes);
       data = await decryptEnvelope(envelope, material);
     } catch {
       if (attempt !== generation) return;
@@ -520,6 +621,9 @@ async function unlock(automatic) {
       $('#save-status').textContent = clearError;
     }
     if (attempt !== generation) return;
+    const visibility = data.chiikawa ? await scheduleVisibility(data.chiikawa, material) : null;
+    if (attempt !== generation) return;
+    state.visibility = visibility;
     state.data = data;
     state.day = data.briefings[0].date;
     state.tab = location.hash === '#todo' && data.todo ? 'todo' : location.hash === '#chiikawa' ? 'chiikawa' : 'news';
