@@ -4,7 +4,7 @@ import { agenda, eligible, issueLinks, issueForPhase, issueForNotice, todoDate }
 const $ = (selector) => document.querySelector(selector);
 const yen = (n) => new Intl.NumberFormat('ja-JP', { style: 'currency', currency: 'JPY', maximumFractionDigits: 0 }).format(n);
 const sourceLabels = { checked: '確認済み', partial: '一部確認', unavailable: '未取得' };
-const state = { data: null, tab: 'news', day: null, category: 'すべて', search: '', watchKind: 'すべて', watchFinished: false, newsLimit: 8, expandedNews: new Set(), expandedWatch: new Set() };
+const state = { data: null, tab: 'news', day: null, category: 'すべて', search: '', watchKind: 'すべて', watchFinished: false, newsLimit: 8 };
 
 function displayText(value) {
   return String(value).replaceAll('辿', 'たど').replaceAll('同梱', 'まとめて配送');
@@ -180,16 +180,59 @@ function todoView() {
     el('button', { className: 'text-button', type: 'button', onclick: () => changeTab('chiikawa') }, 'ほかの日の予定を見る'));
 }
 
+const detailDialog = $('#reading-dialog');
+
+function closeDetail() {
+  if (detailDialog.open) detailDialog.close();
+  detailDialog.replaceChildren();
+}
+
+// The dialog has no padding. Only a press and release on the backdrop dismiss it.
+let pressedBackdrop = false;
+detailDialog.addEventListener('pointerdown', event => { pressedBackdrop = event.target === detailDialog; });
+detailDialog.addEventListener('click', event => {
+  if (pressedBackdrop && event.target === detailDialog) closeDetail();
+  pressedBackdrop = false;
+});
+detailDialog.addEventListener('cancel', event => {
+  event.preventDefault();
+  closeDetail();
+});
+
+function detailButton(item, sourceLabel, renderContent) {
+  return el('button', {
+    type: 'button', className: 'reading-toggle', 'aria-haspopup': 'dialog', 'aria-controls': 'reading-dialog',
+    onclick: event => {
+      // Let native dialog focus restoration work even when a pointer click did not focus the button.
+      event.currentTarget.focus({ preventScroll: true });
+      const close = el('button', { type: 'button', className: 'reading-toggle', autofocus: true, onclick: closeDetail }, '閉じる');
+      const body = el('div', { className: 'detail-body', tabindex: '0' },
+        el('h2', { id: 'detail-title' }, item.title), renderContent());
+      detailDialog.replaceChildren(
+        el('div', { className: 'detail-toolbar' }, link(item.url, sourceLabel, 'source-link'), close), body);
+      detailDialog.showModal();
+    }
+  }, '詳細');
+}
+
 function watchCard(item) {
   const phases = state.watchKind === 'すべて' ? item.phases : item.phases.filter((phase) => phase.kind === state.watchKind);
-  const expanded = state.expandedWatch.has(item.id);
   const next = nextWatchPoint(item, phases);
-  const contentId = `watch-detail-${item.id}`;
-  const intro = el('p', { className: 'article-preview watch-intro' }, item.summary);
-  const nextAction = next ? el('div', { className: 'watch-next', hidden: expanded },
+  const nextAction = next ? el('div', { className: 'watch-next' },
     el('span', {}, `${next.phase.label} ${next.label}`), el('strong', {}, shortWatchTime(next))) :
-    el('div', { className: 'watch-next', hidden: expanded }, pill(watchStatus(phases[0])));
-  const content = el('div', { id: contentId, className: 'watch-content-body', hidden: !expanded },
+    el('div', { className: 'watch-next' }, pill(watchStatus(phases[0])));
+  return el('article', { className: 'watch-card panel' },
+    watchMeta(item), el('h2', {}, item.title), el('p', { className: 'article-preview' }, item.summary), nextAction,
+    el('div', { className: 'article-actions' },
+      detailButton(item, '公式案内を開く', () => watchDetails(item, phases)), link(item.url, '公式案内', 'source-link')));
+}
+
+function watchMeta(item) {
+  return el('div', { className: 'article-meta' }, el('span', {}, item.seller), el('span', {}, item.venue));
+}
+
+function watchDetails(item, phases) {
+  return el('div', { className: 'watch-content-body' }, watchMeta(item), el('p', { className: 'article-summary' }, item.summary),
     el('div', { className: 'watch-phases' }, ...phases.map((phase) => {
       const urgent = watchPoints({ ...item, phases: [phase] }).filter((point) => point.value.includes('T') && point.when - Date.now() <= 86400000).sort((a, b) => a.when - b.when)[0];
       const status = urgent ? (urgent.side === 'end' ? '締切間近' : phase.kind === '当落発表' ? '発表間近' : '開始間近') : watchStatus(phase);
@@ -206,19 +249,8 @@ function watchCard(item) {
     item.requirements.length > 0 && el('div', { className: 'watch-requirements' }, el('h3', {}, '申込条件'), el('ul', {}, ...item.requirements.map((text) => el('li', {}, text)))),
     item.notes.length > 0 && el('p', { className: 'fine-print watch-notes' }, item.notes.join(' ')),
     item.checked_at !== state.data.chiikawa.as_of && el('p', { className: 'fine-print' }, `確認 ${dateTime(item.checked_at)}`),
-    ...item.sources.filter((source) => source.url !== item.url).map((source) => link(source.url, source.label)));
-  const toggle = el('button', { type: 'button', className: 'reading-toggle', 'aria-expanded': String(expanded), 'aria-controls': contentId }, expanded ? '閉じる' : '詳細');
-  const card = el('article', { className: `watch-card panel ${expanded ? 'expanded' : ''}` },
-    el('div', { className: 'article-meta' }, el('span', {}, item.seller), el('span', {}, item.venue)),
-    el('h2', {}, item.title), intro, nextAction,
-    el('div', { className: 'article-actions' }, toggle, link(item.url, '公式案内', 'source-link')), content);
-  toggle.addEventListener('click', () => {
-    const open = toggle.getAttribute('aria-expanded') !== 'true';
-    if (open) state.expandedWatch.add(item.id); else state.expandedWatch.delete(item.id);
-    toggle.setAttribute('aria-expanded', String(open)); toggle.textContent = open ? '閉じる' : '詳細';
-    content.hidden = !open; nextAction.hidden = open; card.classList.toggle('expanded', open);
-  });
-  return card;
+    item.sources.some(source => source.url !== item.url) && el('div', { className: 'discovery-links' },
+      ...item.sources.filter(source => source.url !== item.url).map(source => link(source.url, source.label))));
 }
 
 function renderWatchItems() {
@@ -255,12 +287,22 @@ function chiikawaView() {
 function categoryLabel(value) {
   return { 'AI・開発': 'AI開発', 'クラウド・開発基盤': '開発基盤', 'セキュリティ・障害': 'セキュリティ', '家計・制度': '家計と制度' }[value] || value;
 }
-function articleCard(item, index) {
-  const key = `${currentNews().date}/${item.url}`;
-  const expanded = state.expandedNews.has(key);
-  const contentId = `news-detail-${index}`;
-  const preview = el('p', { className: 'article-preview', hidden: expanded }, item.summary);
-  const content = el('div', { id: contentId, className: 'article-content', hidden: !expanded }, el('p', { className: 'article-summary' }, item.summary));
+function newsMeta(item) {
+  return el('div', { className: 'article-meta' }, el('span', { className: 'article-category' }, categoryLabel(item.category)),
+    el('span', {}, `${item.date_label || '発表'} ${dateLabel(item.published)}`));
+}
+
+function articleCard(item) {
+  return el('article', { className: 'news-card' },
+    newsMeta(item), el('h2', {}, item.title), el('p', { className: 'article-preview' }, item.summary),
+    el('div', { className: 'article-actions' }, el('span', { className: 'article-publisher' }, item.publisher),
+      detailButton(item, '原文を開く', () => articleDetails(item)), link(item.url, '原文', 'source-link')));
+}
+
+function articleDetails(item) {
+  const meta = newsMeta(item);
+  meta.append(el('span', {}, item.publisher));
+  const content = el('div', { className: 'article-content' }, meta, el('p', { className: 'article-summary' }, item.summary));
   if (item.relevance || item.action || item.older_reason) content.append(el('div', { className: 'article-notes' },
     item.relevance && el('p', {}, item.relevance), item.action && el('p', {}, item.action), item.older_reason && el('p', {}, item.older_reason)));
   if (state.data.todo && item.category === '家計・制度') {
@@ -268,18 +310,7 @@ function articleCard(item, index) {
   }
   const discussions = item.discoveries?.filter((source) => source.url !== item.url) || [];
   if (discussions.length) content.append(el('div', { className: 'discovery-links' }, el('span', {}, '関連情報'), ...discussions.map((source) => link(source.url, `${source.source}${source.access === 'search_only' ? ' 検索結果' : ''}`))));
-  const toggle = el('button', { type: 'button', className: 'reading-toggle', 'aria-expanded': String(expanded), 'aria-controls': contentId }, expanded ? '閉じる' : '詳細');
-  const card = el('article', { className: `news-card ${expanded ? 'expanded' : ''}` },
-    el('div', { className: 'article-meta' }, el('span', { className: 'article-category' }, categoryLabel(item.category)), el('span', {}, `${item.date_label || '発表'} ${dateLabel(item.published)}`)),
-    el('h2', {}, item.title), preview,
-    el('div', { className: 'article-actions' }, el('span', { className: 'article-publisher' }, item.publisher), toggle, link(item.url, '原文', 'source-link')), content);
-  toggle.addEventListener('click', () => {
-    const open = toggle.getAttribute('aria-expanded') !== 'true';
-    if (open) state.expandedNews.add(key); else state.expandedNews.delete(key);
-    toggle.setAttribute('aria-expanded', String(open)); toggle.textContent = open ? '閉じる' : '詳細';
-    content.hidden = !open; preview.hidden = open; card.classList.toggle('expanded', open);
-  });
-  return card;
+  return content;
 }
 
 function renderArticles() {
@@ -377,7 +408,8 @@ let hasSavedKey = false;
 
 function showGate() {
   generation++;
-  state.data = null; state.day = null; state.search = ''; state.category = 'すべて'; state.newsLimit = 8; state.expandedNews.clear(); state.expandedWatch.clear();
+  closeDetail();
+  state.data = null; state.day = null; state.search = ''; state.category = 'すべて'; state.newsLimit = 8;
   state.watchKind = 'すべて'; state.watchFinished = false;
   $('#app').replaceChildren(); $('#app').hidden = true; lockButton.hidden = true; $('#gate').hidden = false;
   $('#save-status').textContent = ''; status.textContent = '';
