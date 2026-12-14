@@ -1,4 +1,5 @@
 import { decryptEnvelope, importPassphrase, savedKey, sealPassphrase, unsealPassphrase } from './unlock.js';
+import { agenda, eligible, issueLinks, issueForPhase, issueForNotice, todoDate } from './todos.js';
 
 const $ = (selector) => document.querySelector(selector);
 const yen = (n) => new Intl.NumberFormat('ja-JP', { style: 'currency', currency: 'JPY', maximumFractionDigits: 0 }).format(n);
@@ -51,7 +52,7 @@ function sectionTitle(title, side) {
 }
 function changeTab(tab) {
   state.tab = tab;
-  window.history.replaceState(null, '', tab === 'chiikawa' ? '#chiikawa' : location.pathname);
+  window.history.replaceState(null, '', ['chiikawa', 'todo'].includes(tab) ? '#' + tab : location.pathname);
   render();
   window.scrollTo({ top: 0, behavior: 'instant' });
   $('#page-title').focus({ preventScroll: true });
@@ -60,12 +61,12 @@ function currentNews() { return state.data.briefings.find((n) => n.date === stat
 
 function navigation() {
   return el('nav', { className: 'navigation', 'aria-label': 'メニュー' },
-    ...[['news', 'ニュース'], ['chiikawa', 'ちいかわ'], ['money', '家計'], ['history', '履歴']].map(([id, title]) =>
+    ...[['news', 'ニュース'], ['chiikawa', 'ちいかわ'], ...(state.data.todo ? [['todo', 'ToDo']] : []), ['money', '家計'], ['history', '履歴']].map(([id, title]) =>
       el('button', { type: 'button', className: `nav-item ${state.tab === id ? 'active' : ''}`, 'aria-current': state.tab === id ? 'page' : false, onclick: () => changeTab(id) }, title)));
 }
 
 function headline() {
-  const title = { news: 'ニュース', chiikawa: 'ちいかわ', money: '家計', history: '履歴' }[state.tab];
+  const title = { news: 'ニュース', chiikawa: 'ちいかわ', todo: 'ToDo', money: '家計', history: '履歴' }[state.tab];
   return el('section', { className: 'page-intro' }, el('h1', { id: 'page-title', tabindex: '-1' }, title),
     state.tab === 'news' && el('span', { className: 'page-date' }, dateLabel(currentNews().date, true)));
 }
@@ -142,6 +143,43 @@ function downloadCalendar(item, phase) {
   document.body.append(anchor); anchor.click(); anchor.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+function todoLinks() {
+  return issueLinks(state.data.todo.repository, state.data.todo.issue);
+}
+
+function phaseLink(item, phase) {
+  if (!state.data.todo || !eligible(phase) || watchEnded(phase)) return null;
+  const url = issueForPhase(todoLinks(), item, phase);
+  return link(url, 'ToDoを作る', 'source-link');
+}
+
+function todoView() {
+  const links = todoLinks();
+  const data = state.data.chiikawa;
+  const rows = agenda(data?.items || []);
+  const groups = [];
+  let day;
+  for (const row of rows) {
+    if (day !== row.day) {
+      day = row.day;
+      groups.push(el('h2', { className: 'todo-day' }, dateLabel(day)));
+    }
+    const extra = !row.deadline && row.end ? '　締切 ' + todoDate(row.end) : '';
+    groups.push(el('article', { className: 'todo-row' },
+      el('div', {}, el('p', { className: 'todo-when' }, row.time + ' ' + row.label + extra),
+        el('h3', {}, row.heading), el('p', { className: 'fine-print' }, row.item.summary)),
+      el('div', { className: 'todo-links' }, link(row.source, '公式案内', 'source-link'), phaseLink(row.item, row.phase))));
+  }
+  return el('section', { className: 'todo-content' },
+    el('div', { className: 'todo-links' }, link(links.board, 'チェックリストを開く', 'secondary-button'),
+      link(links.open, '未完了', 'source-link'), link(links.closed, '完了', 'source-link'),
+      link(links.create, '手続きを追加', 'source-link')),
+    el('p', { className: 'fine-print' }, 'チェックと完了はGitHubで記録します。個別のToDoは作成画面で登録してください。'),
+    data && el('p', { className: 'fine-print' }, '申込候補の最終確認 ' + dateTime(data.as_of)),
+    groups.length ? groups : el('p', { className: 'empty-state' }, '今日と明日の申込候補はありません。'),
+    el('button', { className: 'text-button', type: 'button', onclick: () => changeTab('chiikawa') }, 'ほかの日の予定を見る'));
+}
+
 function watchCard(item) {
   const phases = state.watchKind === 'すべて' ? item.phases : item.phases.filter((phase) => phase.kind === state.watchKind);
   const expanded = state.expandedWatch.has(item.id);
@@ -162,6 +200,7 @@ function watchCard(item) {
           phase.kind !== '当落発表' && [el('dt', {}, phase.kind === '開催' ? '終了' : '締切'), el('dd', {}, watchTime(phase, 'end'))]),
         phase.note && el('p', { className: 'fine-print' }, phase.note),
         el('div', { className: 'watch-phase-actions' }, phase.url && phase.url !== item.url && link(phase.url, '申込先', 'source-link'),
+          phaseLink(item, phase),
           watchPoints({ ...item, phases: [phase] }).length > 0 && el('button', { className: 'text-button', type: 'button', onclick: () => downloadCalendar(item, phase) }, '予定を保存')));
     })),
     item.requirements.length > 0 && el('div', { className: 'watch-requirements' }, el('h3', {}, '申込条件'), el('ul', {}, ...item.requirements.map((text) => el('li', {}, text)))),
@@ -224,6 +263,9 @@ function articleCard(item, index) {
   const content = el('div', { id: contentId, className: 'article-content', hidden: !expanded }, el('p', { className: 'article-summary' }, item.summary));
   if (item.relevance || item.action || item.older_reason) content.append(el('div', { className: 'article-notes' },
     item.relevance && el('p', {}, item.relevance), item.action && el('p', {}, item.action), item.older_reason && el('p', {}, item.older_reason)));
+  if (state.data.todo && item.category === '家計・制度') {
+    content.append(link(issueForNotice(todoLinks(), item), 'ToDoを作る', 'source-link'));
+  }
   const discussions = item.discoveries?.filter((source) => source.url !== item.url) || [];
   if (discussions.length) content.append(el('div', { className: 'discovery-links' }, el('span', {}, '関連情報'), ...discussions.map((source) => link(source.url, `${source.source}${source.access === 'search_only' ? ' 検索結果' : ''}`))));
   const toggle = el('button', { type: 'button', className: 'reading-toggle', 'aria-expanded': String(expanded), 'aria-controls': contentId }, expanded ? '閉じる' : '詳細');
@@ -315,7 +357,8 @@ function historyView() {
 }
 
 function render() {
-  $('#app').replaceChildren(navigation(), headline(), state.tab === 'news' ? newsView() : state.tab === 'chiikawa' ? chiikawaView() : state.tab === 'money' ? moneyView() : historyView());
+  const views = { news: newsView, chiikawa: chiikawaView, todo: todoView, money: moneyView, history: historyView };
+  $('#app').replaceChildren(navigation(), headline(), views[state.tab]());
   if (state.tab === 'news') renderArticles();
   if (state.tab === 'chiikawa' && state.data.chiikawa) renderWatchItems();
 }
@@ -447,7 +490,7 @@ async function unlock(automatic) {
     if (attempt !== generation) return;
     state.data = data;
     state.day = data.briefings[0].date;
-    state.tab = location.hash === '#chiikawa' ? 'chiikawa' : 'news';
+    state.tab = location.hash === '#todo' && data.todo ? 'todo' : location.hash === '#chiikawa' ? 'chiikawa' : 'news';
     render();
     input.value = ''; status.textContent = '';
     $('#gate').hidden = true; $('#app').hidden = false; lockButton.hidden = false;
