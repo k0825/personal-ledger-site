@@ -68,7 +68,7 @@ function navigation() {
 }
 
 function headline() {
-  const title = { news: 'ニュース', chiikawa: 'ちいかわ', todo: 'ToDo', money: '家計', history: '履歴' }[state.tab];
+  const title = { news: currentNews()?.lead ? 'ITニュース朝刊' : 'ニュース', chiikawa: 'ちいかわ', todo: 'ToDo', money: '家計', history: '履歴' }[state.tab];
   return el('section', { className: 'page-intro' }, el('h1', { id: 'page-title', tabindex: '-1' }, title),
     isScheduleTab() && hiddenButton(),
     state.tab === 'news' && el('span', { className: 'page-date' }, dateLabel(currentNews().date, true)));
@@ -384,16 +384,29 @@ function chiikawaView() {
 }
 
 function categoryLabel(value) {
-  return { 'AI・開発': 'AI開発', 'クラウド・開発基盤': '開発基盤', 'セキュリティ・障害': 'セキュリティ', '家計・制度': '家計と制度' }[value] || value;
+  return { 'AI・開発': 'AI開発', 'クラウド・開発基盤': '開発基盤', 'セキュリティ・障害': 'セキュリティと障害', '家計・制度': '家計と制度' }[value] || value;
 }
-function newsMeta(item) {
-  return el('div', { className: 'article-meta' }, el('span', { className: 'article-category' }, categoryLabel(item.category)),
+function newsMeta(item, group) {
+  const category = categoryLabel(item.category);
+  return el('div', { className: 'article-meta' }, category !== group && el('span', { className: 'article-category' }, category),
     el('span', {}, `${item.date_label || '発表'} ${dateLabel(item.published)}`));
 }
 
-function articleCard(item) {
+function reactionText(discovery, full = false) {
+  const { source, metrics, checked_at } = discovery;
+  const units = { points: '点', score: '点', likes: 'いいね', comments: source === 'X' ? '件の返信' : '件のコメント', bookmarks: '件のブックマーク', reposts: '件のリポスト' };
+  const counts = Object.entries(metrics).map(([key, count]) => count.toLocaleString('ja-JP') + units[key]);
+  const origin = source === 'はてなブックマーク' ? 'はてな' : source;
+  if (!full) return `${origin} ${counts[0]}`;
+  return `${origin} ${counts.join('  ')}  ${dateTime(checked_at)}確認`;
+}
+
+function articleCard(item, group) {
+  const reaction = item.discoveries?.find((row) => row.metrics);
+  const meta = newsMeta(item, group);
+  if (reaction || item.priority) meta.append(el('span', {}, reaction ? reactionText(reaction) : item.priority));
   return el('article', { className: 'news-card' },
-    newsMeta(item), el('h2', {}, item.title), el('p', { className: 'article-preview' }, item.summary),
+    meta, el(group ? 'h3' : 'h2', {}, item.title), el('p', { className: 'article-preview' }, item.summary),
     el('div', { className: 'article-actions' }, el('span', { className: 'article-publisher' }, item.publisher),
       detailButton(item, '原文を開く', () => articleDetails(item)), link(item.url, '原文', 'source-link')));
 }
@@ -402,24 +415,56 @@ function articleDetails(item) {
   const meta = newsMeta(item);
   meta.append(el('span', {}, item.publisher));
   const content = el('div', { className: 'article-content' }, meta, el('p', { className: 'article-summary' }, item.summary));
+  if (item.details?.length) content.append(el('dl', { className: 'change-list' },
+    ...item.details.map((row) => el('div', {}, el('dt', {}, row.label), el('dd', {}, row.text)))));
   if (item.relevance || item.action || item.older_reason) content.append(el('div', { className: 'article-notes' },
     item.relevance && el('p', {}, item.relevance), item.action && el('p', {}, item.action), item.older_reason && el('p', {}, item.older_reason)));
   if (state.data.todo && item.category === '家計・制度') {
     content.append(link(issueForNotice(todoLinks(), item), 'ToDoを作る', 'source-link'));
   }
-  const discussions = item.discoveries?.filter((source) => source.url !== item.url) || [];
+  if (item.sources?.length) content.append(el('div', { className: 'discovery-links' },
+    ...item.sources.map((row) => link(row.url, row.label))));
+  const reactions = item.discoveries?.filter((row) => row.metrics) || [];
+  if (reactions.length) content.append(el('div', { className: 'reaction-links' },
+    ...reactions.map((row) => link(row.url, reactionText(row, true), 'source-link'))));
+  const discussions = item.discoveries?.filter((source) => !source.metrics && source.url !== item.url) || [];
   if (discussions.length) content.append(el('div', { className: 'discovery-links' }, el('span', {}, '関連情報'), ...discussions.map((source) => link(source.url, `${source.source}${source.access === 'search_only' ? ' 検索結果' : ''}`))));
   return content;
 }
 
 function renderArticles() {
   const query = state.search.toLocaleLowerCase('ja');
-  const items = currentNews().items.filter((item) => (state.category === 'すべて' || item.category === state.category) && `${item.title} ${item.summary} ${item.publisher}`.toLocaleLowerCase('ja').includes(query));
-  const picks = currentNews().featured_count;
-  const firstPage = picks && !query && state.category === 'すべて' && state.newsLimit === 8;
-  const visible = items.slice(0, firstPage ? picks : state.newsLimit);
-  $('#result-count').textContent = firstPage ? `全${items.length}件のうち おすすめ${picks}件` : `${items.length}件`;
-  $('#news-list').replaceChildren(...(visible.length ? visible.map(articleCard) : [el('p', { className: 'empty-state' }, '該当する記事はありません。')]));
+  const news = currentNews();
+  const picks = news.featured_count || 0;
+  const extra = state.category === 'ほかの記事';
+  const all = state.category === 'すべて';
+  const pool = extra ? news.supplement : state.category === '注目' ? news.items.slice(0, picks) : news.items;
+  const items = pool.filter((item) => {
+    if (pool === news.items && !all && item.category !== state.category) return false;
+    const terms = [item.title, item.summary, item.publisher, item.category, ...(item.details || []).flatMap((row) => [row.label, row.text]),
+      ...(item.sources || []).map((row) => row.label), ...(item.discoveries || []).map((row) => row.source)];
+    return terms.join(' ').toLocaleLowerCase('ja').includes(query);
+  });
+  const firstPage = !news.lead && picks && !query && all && state.newsLimit === 8;
+  const visible = news.lead && !extra ? items : items.slice(0, firstPage ? picks : state.newsLimit);
+  const grouped = news.lead && all && !query;
+  const household = items.filter((item) => item.category === '家計・制度').length;
+  $('#result-count').textContent = grouped ? `IT ${items.length - household}件${household ? '　家計と制度 ' + household + '件' : ''}`
+    : firstPage ? `全${items.length}件のうち おすすめ${picks}件` : `${items.length}件`;
+  const cards = [];
+  if (grouped) {
+    const groups = new Map();
+    visible.forEach((item, index) => {
+      const key = index < picks ? '今日の注目' : categoryLabel(item.category);
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(item);
+    });
+    for (const [name, rows] of groups) {
+      cards.push(el('h2', { className: 'news-section' }, name));
+      for (const item of rows) cards.push(articleCard(item, name));
+    }
+  } else cards.push(...visible.map((item) => articleCard(item)));
+  $('#news-list').replaceChildren(...(cards.length ? cards : [el('p', { className: 'empty-state' }, '該当する記事はありません。')]));
   const remaining = items.length - visible.length;
   $('#load-more').hidden = remaining === 0;
   $('#load-more').textContent = `次の${Math.min(remaining, 8)}件を表示`;
@@ -433,6 +478,7 @@ function renderArticles() {
 function coverageCard(news) {
   return el('details', { className: 'panel coverage-card' }, el('summary', {}, '収集範囲'),
     el('p', { className: 'fine-print' }, '公開情報を確認した範囲です。全投稿を調べたものではありません。'),
+    news.lead && news.research_note && el('p', { className: 'fine-print' }, news.research_note),
     ...news.source_checks.map((source) => el('details', { className: 'source-detail' },
       el('summary', {}, el('span', {}, source.source), pill(sourceLabels[source.status])),
       el('p', { className: 'fine-print' }, source.note), el('div', { className: 'source-urls' }, ...source.urls.map((url, index) => link(url, `確認先 ${index + 1}`))))));
@@ -443,6 +489,21 @@ function newsView() {
   const categories = ['すべて', ...new Set(news.items.map((item) => item.category))];
   const search = el('input', { id: 'news-search', type: 'search', placeholder: '記事を検索', 'aria-label': '記事を検索', autocomplete: 'off', oninput: (event) => { state.search = event.target.value; state.newsLimit = 8; renderArticles(); } });
   search.value = state.search;
+  if (news.lead) {
+    if (news.featured_count) categories.splice(1, 0, '注目');
+    if (news.supplement?.length) categories.push('ほかの記事');
+    const selector = el('select', { 'aria-label': '記事の分類', className: 'edition-filter', onchange: (event) => {
+      state.category = event.target.value; state.newsLimit = 8; renderArticles();
+    } }, ...categories.map((name) => el('option', { value: name },
+      name === '注目' ? `今日の注目 ${news.featured_count}件` : name === 'ほかの記事' ? `ほかの記事 ${news.supplement.length}件` : categoryLabel(name))));
+    selector.value = state.category;
+    return el('section', { className: 'news-column edition', 'aria-label': '記事一覧' },
+      el('p', { className: 'edition-lead' }, news.lead),
+      el('div', { className: 'news-toolbar' }, selector, search),
+      el('span', { id: 'result-count', className: 'count', role: 'status' }),
+      el('div', { id: 'news-list', className: 'news-list' }),
+      el('button', { id: 'load-more', className: 'secondary-button load-more', type: 'button' }), coverageCard(news));
+  }
   return el('section', { className: 'news-column', 'aria-label': '記事一覧' },
     el('div', { className: 'news-toolbar' }, el('span', { id: 'result-count', className: 'count', role: 'status' }), search),
     el('div', { className: 'filters', 'aria-label': '分類' }, ...categories.map((name) => el('button', { type: 'button', className: 'filter', 'data-category': name, onclick: () => { state.category = name; state.newsLimit = 8; renderArticles(); } }, categoryLabel(name)))),

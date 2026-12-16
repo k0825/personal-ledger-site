@@ -182,7 +182,7 @@ button:disabled { cursor: wait; background: var(--selected); color: var(--second
   h1 { font-size: 24px; }
   .news-toolbar input[type="search"] { width: 220px; }
   .news-card, .panel, .archive-card { padding: 20px; }
-  .news-card h2, .watch-card h2 { font-size: 20px; }
+  .news-card :is(h2, h3), .watch-card h2 { font-size: 20px; }
   .filters { gap: 8px; margin-bottom: 16px; }
   .filter { padding: 10px 12px; }
   .article-meta { gap: 8px 12px; }
@@ -226,7 +226,7 @@ button:disabled { cursor: wait; background: var(--selected); color: var(--second
 .news-card, .watch-card { display: flex; flex-direction: column; align-self: stretch; min-width: 0; padding: 24px 0; border: 0; border-bottom: 1px solid var(--border); border-radius: 0; background: #ffffff; }
 .article-meta { gap: 8px 16px; margin-bottom: 12px; font-size: 12px; }
 .article-category { color: var(--text); font-weight: 700; }
-.news-card h2, .watch-card h2 { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; font-size: 19px; font-weight: 700; line-height: 1.65; letter-spacing: .01em; }
+.news-card :is(h2, h3), .watch-card h2 { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; font-size: 19px; font-weight: 700; line-height: 1.65; letter-spacing: .01em; }
 .article-preview { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; margin-top: 12px; color: #555555; font-size: 15px; line-height: 1.85; }
 .article-actions { display: flex; align-items: center; gap: 16px; margin-top: auto; padding-top: 12px; font-size: 13px; }
 .article-publisher { flex: 1; min-width: 0; color: var(--secondary); font-size: 12px; overflow-wrap: anywhere; }
@@ -278,6 +278,22 @@ html:has(#reading-dialog[open]) { overflow: hidden; overscroll-behavior: none; }
 .detail-body .article-meta { margin: 10px 0 20px; font-size: 13px; }
 .detail-body .article-summary { margin-top: 0; font-size: 17px; line-height: 1.9; }
 .detail-body .discovery-links { margin-top: 20px; }
+.edition-lead { max-width: 54em; margin-bottom: 20px; font-size: 16px; line-height: 1.85; }
+.edition .news-toolbar { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; max-width: 560px; margin-bottom: 14px; }
+.edition .news-toolbar input[type="search"], .edition-filter { width: 100%; min-width: 0; padding: 10px 12px; font-size: 16px; }
+.edition-filter { min-height: 48px; font-family: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 8px; }
+.news-section { grid-column: 1 / -1; margin: 32px 0 0; padding-bottom: 12px; border-bottom: 1px solid var(--text); font-size: 20px; }
+.news-section:first-child { margin-top: 18px; }
+.change-list { margin: 22px 0 0; font-size: 15px; line-height: 1.8; }
+.change-list div { display: grid; grid-template-columns: minmax(5em, 24%) 1fr; gap: 12px; padding: 12px 0; border-top: 1px solid var(--border); }
+.change-list dt { font-weight: 700; }
+.change-list dd { margin: 0; }
+.reaction-links { display: grid; margin-top: 16px; border-top: 1px solid var(--border); }
+.reaction-links a { padding: 10px 0; font-size: 14px; line-height: 1.8; }
+@media (max-width: 520px) {
+  .change-list div { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+  .news-section { font-size: 18px; }
+}
 .article-notes { margin-top: 24px; padding-top: 16px; border-top: 1px solid var(--border); color: var(--secondary); font-size: 14px; line-height: 1.9; }
 .article-notes p + p { margin-top: 12px; }
 .load-more { display: flex; margin: 28px auto; min-width: 200px; }
@@ -343,7 +359,7 @@ html:has(#reading-dialog[open]) { overflow: hidden; overscroll-behavior: none; }
   .page-intro { padding: 24px 0; }
   .news-list, .watch-grid { grid-template-columns: 1fr; gap: 0; }
   .news-card, .watch-card { padding: 24px 0; }
-  .news-card h2, .watch-card h2 { font-size: 18px; line-height: 1.65; }
+  .news-card :is(h2, h3), .watch-card h2 { font-size: 18px; line-height: 1.65; }
   .article-preview { font-size: 15px; line-height: 1.85; }
   .article-actions { gap: 12px; }
   #reading-dialog {
